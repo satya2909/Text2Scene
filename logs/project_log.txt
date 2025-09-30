@@ -1,0 +1,357 @@
+[2025-06-22 15:04:20] Received prompt: a green cylinder on white plane with a spotlight
+[2025-06-22 16:49:12] Received prompt: a tall blue sphere on skyblue plane with spotlight
+[2025-06-22 17:44:24] Received prompt: a blue sphere on red plane with spotlight
+[2025-06-22 17:47:43] Scene Plan: {}
+[2025-06-22 17:47:43] Generated script at: scripts\temp_model_001.py
+[2025-06-22 17:47:43] Running Blender for rendering...
+[2025-06-22 18:07:00] Received prompt: a blue sphere on blue plane with spotlight
+[2025-06-22 18:09:16] Scene Plan: {}
+[2025-06-22 18:09:16] Generated script at: scripts\temp_model_001.py
+[2025-06-22 18:09:16] Running Blender for rendering...
+[2025-06-23 11:06:04] Received prompt: a blue sphere on skyblue plane with spotlight
+[2025-06-23 11:15:38] Scene Plan: {}
+[2025-06-23 11:15:38] Generated script at: scripts\temp_model_001.py
+[2025-06-23 11:15:38] Running Blender for rendering...
+[2025-06-23 11:16:00] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 11:16:00] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 11:41:34] Received prompt: a blue sphere on a pink cylinder with spotlight
+[2025-06-23 11:51:41] Scene Plan: {}
+[2025-06-23 11:51:41] Generated script at: scripts\temp_model_001.py
+[2025-06-23 11:51:41] Running Blender for rendering...
+[2025-06-23 11:51:58] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 11:51:58] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 12:02:16] Received prompt: a blue sphere on pink cylinder with spot light
+[2025-06-23 12:05:53] Scene Plan: {}
+[2025-06-23 12:05:53] Generated script at: scripts\temp_model_001.py
+[2025-06-23 12:05:54] Running Blender for rendering...
+[2025-06-23 12:06:00] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 12:06:00] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 12:17:12] Received prompt: a pink sphere with a spotlight
+[2025-06-23 12:19:52] Scene Plan: {}
+[2025-06-23 12:19:53] Generated script at: scripts\temp_model_001.py
+[2025-06-23 12:19:53] Running Blender for rendering...
+[2025-06-23 12:19:59] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 12:19:59] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 12:34:05] Received prompt: a pink sphere with spotlight
+[2025-06-23 12:37:13] Scene Plan: {}
+[2025-06-23 12:37:13] Generated script at: scripts\temp_model_001.py
+[2025-06-23 12:37:13] Running Blender for rendering...
+[2025-06-23 12:37:24] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 12:37:24] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 12:42:23] Received prompt: a pink sphere with spotlight
+[2025-06-23 12:45:56] Scene Plan: {}
+[2025-06-23 12:45:56] Generated script at: scripts\temp_model_001.py
+[2025-06-23 12:45:56] Running Blender for rendering...
+[2025-06-23 12:46:09] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 12:46:09] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 14:47:20] Received prompt: a pink shpere with point light
+[2025-06-23 14:50:07] Scene Plan: {}
+[2025-06-23 14:50:07] Generated script at: scripts\temp_model_001.py
+[2025-06-23 14:50:07] Running Blender for rendering...
+[2025-06-23 14:50:13] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 14:50:13] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 14:52:34] Received prompt: a pink sphere with POINT light
+[2025-06-23 14:55:26] Scene Plan: {}
+[2025-06-23 14:55:26] Generated script at: scripts\temp_model_001.py
+[2025-06-23 14:55:26] Running Blender for rendering...
+[2025-06-23 14:55:32] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-23 14:55:32] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r'scripts\temp_model_001.py').read(), 'scripts\temp_model_001.py', 'exec'))
+  File "scripts	emp_model_001.py", line 10, in <module>
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties: enum "Point" not found in ('POINT', 'SUN', 'SPOT', 'AREA')
+
+[2025-06-23 15:17:39] Received prompt: a pink sphere with point lighting
+[2025-06-23 15:21:27] Scene Plan: {}
+[2025-06-23 15:21:27] Generated script at: scripts\temp_model_001.py
+[2025-06-23 15:21:28] Running Blender for rendering...
+[2025-06-23 15:22:17] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:34.20 | Rendering 1 / 64 samples
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:35.00 | Rendering 25 / 64 samples
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:35.23 | Rendering 50 / 64 samples
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:35.24 | Rendering 64 / 64 samples
+Saved: 'C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\outputs\renders\render.png'
+Time: 00:37.59 (Saving: 00:00.79)
+
+
+Blender quit
+
+[2025-06-23 16:08:30] Received prompt: a pink cylinder with sun light
+[2025-06-23 16:12:52] Scene Plan: {}
+[2025-06-23 16:12:52] Generated script at: scripts\temp_model_001.py
+[2025-06-23 16:12:52] Running Blender for rendering...
+[2025-06-23 16:13:47] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:32.53 | Rendering 1 / 64 samples
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:33.52 | Rendering 25 / 64 samples
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:33.81 | Rendering 50 / 64 samples
+Fra:1 Mem:72.27M (Peak 72.27M) | Time:00:33.83 | Rendering 64 / 64 samples
+Saved: 'C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\outputs\renders\render.png'
+Time: 00:36.76 (Saving: 00:01.35)
+
+
+Blender quit
+
+[2025-06-25 13:11:52] Received prompt: a pink shpere with point light
+[2025-06-25 13:11:54] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 0, 0], 'color': 'pink', 'size': 1}], 'lighting': 'POINT', 'camera': {'position': [5, -5, 5]}}
+[2025-06-25 13:11:54] Generated script at: scripts\temp_model_001.py
+[2025-06-25 13:14:57] Received prompt: a pink sphere with point light
+[2025-06-25 13:14:58] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 0, 0], 'color': 'pink', 'size': 1}], 'lighting': 'POINT', 'camera': {'position': [5, -5, 5]}}
+[2025-06-25 13:14:58] Generated script at: scripts\temp_model_001.py
+[2025-06-25 13:14:58] Running Blender for rendering...
+[2025-06-25 13:15:14] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-25 13:15:14] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r"""scripts\temp_model_001.py""").read(), r"""scripts\temp_model_001.py""", 'exec'))
+  File "scripts\temp_model_001.py", line 9, in <module>
+    bpy.ops.mesh.primitive_uv_sphere_add(
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties:: keyword "size" unrecognized
+
+[2025-06-25 13:38:19] Received prompt: a pink sphere with point light
+[2025-06-25 13:38:20] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 0, 0], 'color': 'pink', 'size': 1}], 'lighting': 'POINT', 'camera': {'position': [5, -5, 5]}}
+[2025-06-25 13:38:20] Generated script at: scripts\temp_model_001.py
+[2025-06-25 13:38:20] Running Blender for rendering...
+[2025-06-25 13:38:22] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-25 13:38:22] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 4, in <module>
+    exec(compile(open(r"""scripts\temp_model_001.py""").read(), r"""scripts\temp_model_001.py""", 'exec'))
+  File "scripts\temp_model_001.py", line 9, in <module>
+    bpy.ops.mesh.primitive_uv_sphere_add(
+  File "C:\Program Files\Blender Foundation\Blender 4.4\4.4\scripts\modules\bpy\ops.py", line 109, in __call__
+    ret = _op_call(self.idname_py(), kw)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Converting py args to operator properties:: keyword "size" unrecognized
+
+[2025-06-25 13:40:05] Received prompt: a pink sphere with point light
+[2025-06-25 13:40:07] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 0, 0], 'color': 'pink', 'size': 1}], 'lighting': 'POINT', 'camera': {'position': [5, -5, 5]}}
+[2025-06-25 13:40:07] Generated script at: scripts\temp_model_001.py
+[2025-06-25 13:40:07] Running Blender for rendering...
+[2025-06-25 13:40:39] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Fra:1 Mem:56.87M (Peak 56.87M) | Time:00:26.90 | Rendering 1 / 64 samples
+Fra:1 Mem:56.87M (Peak 56.87M) | Time:00:28.69 | Rendering 25 / 64 samples
+Fra:1 Mem:56.87M (Peak 56.87M) | Time:00:30.06 | Rendering 50 / 64 samples
+Fra:1 Mem:56.87M (Peak 56.87M) | Time:00:30.49 | Rendering 64 / 64 samples
+Saved: 'C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\outputs\renders\render.png'
+Time: 00:30.99 (Saving: 00:00.36)
+
+
+Blender quit
+
+[2025-06-25 15:14:01] Received prompt: a pink sphere with point light
+[2025-06-25 15:14:03] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 0, 0], 'color': 'pink', 'size': 1}], 'lighting': 'POINT', 'camera': {'position': [5, -5, 5]}}
+[2025-06-25 15:14:03] Generated script at: scripts\temp_model_001.py
+[2025-06-25 15:14:03] Running Blender to generate .blend file...
+[2025-06-25 15:14:17] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+
+Blender quit
+
+[2025-06-25 15:14:17] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 7, in <module>
+    bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: bpy_struct: item.attr = val: enum "BLENDER_EEVEE" not found in ('BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH', 'CYCLES')
+
+[2025-06-25 16:16:17] Received prompt: a pink sphere with sun light
+[2025-06-25 16:16:19] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'radius': 1, 'material': {'name': 'PinkMaterial', 'diffuse_color': [1, 0.75, 0.8, 1]}}], 'lighting': 'SUN', 'camera': {'position': [0, 3, 5]}}
+[2025-06-25 16:16:19] Generated script at: scripts\generated_script.py
+[2025-06-25 16:16:19] Running Blender to generate .blend file...
+[2025-06-25 16:16:32] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Info: Saved "generated_scene.blend"
+
+Blender quit
+
+[2025-06-25 16:16:32] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 7, in <module>
+    bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: bpy_struct: item.attr = val: enum "BLENDER_EEVEE" not found in ('BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH', 'CYCLES')
+
+[2025-06-25 16:25:17] Received prompt: give me a sphere of black on a red cylinder with sun light
+[2025-06-25 16:25:19] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'radius': 0.5, 'material': {'name': 'BlackMaterial', 'diffuse_color': [0, 0, 0, 1]}}, {'type': 'torus', 'position': [0, -1, 0], 'rotation': [90, 0, 0], 'scale': [1, 1, 1], 'radius': 1.0, 'material': {'name': 'RedMaterial', 'diffuse_color': [1, 0, 0, 1]}}], 'lighting': 'SUN', 'camera': {'position': [0, 5, 5]}}
+[2025-06-25 16:25:19] Generated script at: scripts\generated_script.py
+[2025-06-25 16:25:19] Running Blender to generate .blend file...
+[2025-06-25 16:25:21] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Info: Saved "generated_scene.blend"
+
+Blender quit
+
+[2025-06-25 16:25:21] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 7, in <module>
+    bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: bpy_struct: item.attr = val: enum "BLENDER_EEVEE" not found in ('BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH', 'CYCLES')
+
+[2025-06-25 16:29:22] Received prompt: a red cylinder with sun light
+[2025-06-25 16:29:29] Scene Plan: {'objects': [{'type': 'import', 'path': 'cylinder.obj', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'material': {'name': 'RedMaterial', 'diffuse_color': [1, 0, 0, 1]}}], 'lighting': 'SUN', 'camera': {'position': [0, 5, 10]}}
+[2025-06-25 16:29:29] Generated script at: scripts\generated_script.py
+[2025-06-25 16:32:40] Received prompt: a black cube with sun light
+[2025-06-25 16:32:42] Scene Plan: {'objects': [{'type': 'cube', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'material': {'name': 'BlackMaterial', 'diffuse_color': [0, 0, 0, 1]}}], 'lighting': 'SUN', 'camera': {'position': [5, 5, 5]}}
+[2025-06-25 16:32:42] Generated script at: scripts\generated_script.py
+[2025-06-25 16:32:42] Running Blender to generate .blend file...
+[2025-06-25 16:32:54] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Info: Saved "generated_scene.blend"
+
+Blender quit
+
+[2025-06-25 16:32:54] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 7, in <module>
+    bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: bpy_struct: item.attr = val: enum "BLENDER_EEVEE" not found in ('BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH', 'CYCLES')
+
+[2025-06-25 16:35:09] Received prompt: a white torus
+[2025-06-25 16:35:11] Scene Plan: {'objects': [{'type': 'torus', 'position': [0, 0, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'material': {'name': 'White', 'diffuse_color': [1, 1, 1, 1]}}], 'lighting': 'POINT', 'camera': {'position': [0, 5, 5]}}
+[2025-06-25 16:35:11] Generated script at: scripts\generated_script.py
+[2025-06-25 16:35:11] Running Blender to generate .blend file...
+[2025-06-25 16:35:13] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Info: Saved "generated_scene.blend"
+
+Blender quit
+
+[2025-06-25 16:35:13] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 7, in <module>
+    bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: bpy_struct: item.attr = val: enum "BLENDER_EEVEE" not found in ('BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH', 'CYCLES')
+
+[2025-06-25 16:39:47] Received prompt: a red sphere on top of a blue cylinder
+[2025-06-25 16:39:51] Scene Plan: {'objects': [{'type': 'sphere', 'position': [0, 1.5, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'radius': 1, 'material': {'name': 'RedMaterial', 'diffuse_color': [1, 0, 0, 1]}}, {'type': 'cube', 'position': [0, 0.5, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'material': {'name': 'BlueMaterial', 'diffuse_color': [0, 0, 1, 1]}}], 'lighting': 'POINT', 'camera': {'position': [0, 3, 5]}}
+[2025-06-25 16:39:51] Generated script at: scripts\generated_script.py
+[2025-06-25 16:39:51] Running Blender to generate .blend file...
+[2025-06-25 16:39:54] Blender Output:
+Blender 4.4.3 (hash 802179c51ccc built 2025-04-29 15:39:58)
+Info: Saved "generated_scene.blend"
+
+Blender quit
+
+[2025-06-25 16:39:54] Blender Error:
+Traceback (most recent call last):
+  File "C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\scripts\render_wrapper.py", line 7, in <module>
+    bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: bpy_struct: item.attr = val: enum "BLENDER_EEVEE" not found in ('BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH', 'CYCLES')
+
