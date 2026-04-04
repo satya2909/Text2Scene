@@ -8,7 +8,8 @@ from agents.render_agent import run as render_script
 from agents.interpreter_agent import generate_scene_plan
 from agents.scene_expansion_agent import expand_scene
 
-# ------------------------- Input/Output Schemas -------------------------
+
+# ------------------------- Input Schemas -------------------------
 
 class PromptInput(BaseModel):
     prompt: str
@@ -23,37 +24,78 @@ class ScriptValidationInput(BaseModel):
 class ScriptPathInput(BaseModel):
     script_path: str
 
-class BlenderScriptOutput(BaseModel):
-    script_path: str
-    scene_plan: Dict[str, Any]
 
 # ---------------------------- Tools -------------------------------------
 
 @tool
-def interpret_scene(input_data: PromptInput) -> Dict[str, Any]:
+def interpret_scene(prompt: str) -> Dict[str, Any]:
     """Uses LLM to interpret a scene from a prompt."""
-    return generate_scene_plan(input_data.prompt)
+    print("🧠 Interpreting scene...")
+
+    scene_plan = generate_scene_plan(prompt)
+
+    # ✅ SAFETY fallback
+    if not scene_plan or "objects" not in scene_plan:
+        print("⚠️ Invalid scene plan, using fallback")
+        scene_plan = {
+            "objects": [{
+                "type": "cube",
+                "position": [0, 0, 0],
+                "scale": [1, 1, 1],
+                "color": "red"
+            }],
+            "lighting": "POINT",
+            "camera": {"position": [5, -5, 5]}
+        }
+
+    print("✅ Scene Plan:", scene_plan)
+    return scene_plan
+
 
 @tool
-def expand_scene_plan(input_data: ScenePlanInput) -> Dict[str, Any]:
-    """Expands abstract group descriptions into individual positioned objects."""
-    return expand_scene(input_data.scene_plan)
+def expand_scene_plan(scene_plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Expands abstract group descriptions into individual objects."""
+    print("🔄 Expanding scene...")
 
-@tool
-def generate_blender_script(input_data: ScenePlanInput) -> BlenderScriptOutput:
-    """Generates a Blender Python script from a scene plan."""
-    return generate_script(input_data.scene_plan)
-
-@tool
-def validate_blender_script(input_data: ScriptValidationInput) -> bool:
-    """Validates the generated Blender script against the plan."""
-    return validate_script({
-        "script_path": input_data.script_path,
-        "scene_plan": input_data.scene_plan
+    expanded = expand_scene.invoke({
+        "scene_plan": scene_plan
     })
 
+    print("✅ Expanded Scene:", expanded)
+    return expanded
+
+
 @tool
-def run_render(input_data: ScriptPathInput) -> str:
-    """Runs Blender and renders the image."""
-    render_script(input_data.script_path)
-    return "Render complete!"
+def generate_blender_script(scene_plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Generates Blender script from scene plan."""
+
+    result = generate_script(scene_plan)
+
+    # 🔥 Flatten structure (CRITICAL FIX)
+    return {
+        "script_path": result["script_path"],
+        "scene_plan": scene_plan
+    }
+
+@tool
+def run_render(script_path: str) -> str:
+    """Runs Blender and renders an image."""
+    output = render_script(script_path)
+    return (f"✅ Rendered image at: {output}")
+
+@tool
+def validate_blender_script(script_path: str, scene_plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Validates the generated Blender script against the scene plan."""
+
+    print("🔍 Validating script...")
+
+    is_valid = validate_script({
+        "script_path": script_path,
+        "scene_plan": scene_plan
+    })
+
+    return {
+        "valid": is_valid,
+        "script_path": script_path,
+        "scene_plan": scene_plan
+    }

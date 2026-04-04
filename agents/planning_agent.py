@@ -6,24 +6,35 @@ from agents.langchain_tools import (
     run_render
 )
 
+
 def run_planning_agent(prompt: str):
-    scene_plan = interpret_scene.invoke({"input_data": {"prompt": prompt}})
+    print("\n🔄 Running agent pipeline...\n")
 
-    expanded_plan = expand_scene_plan.invoke({"input_data": {"scene_plan": scene_plan}})
+    # 🧠 Step 1: Interpret
+    scene_plan = interpret_scene.invoke({"prompt": prompt})
 
-    blender_script_info = generate_blender_script.invoke({"input_data": {"scene_plan": expanded_plan}})
-
-    is_valid = validate_blender_script.invoke({
-        "input_data": {
-            "script_path": blender_script_info["script_path"],
-            "scene_plan": expanded_plan
-        }
+    # 🔄 Step 2: Expand
+    expanded_plan = expand_scene_plan.invoke({
+        "scene_plan": scene_plan
     })
 
-    if not is_valid:
+    # 📝 Step 3: Generate Script
+    script_data = generate_blender_script.invoke({
+        "scene_plan": expanded_plan
+    })
+
+    # 🔍 Step 4: Validate
+    validation = validate_blender_script.invoke({
+        "script_path": script_data["script_path"],
+        "scene_plan": expanded_plan
+    })
+
+    if not validation.get("valid"):
         raise ValueError("❌ Validation failed for the Blender script.")
 
-    render_result = run_render.invoke({"input_data": {"script_path": blender_script_info["script_path"]}})
+    # 🎬 Step 5: Render
+    render_result = run_render.invoke({
+        "script_path": script_data["script_path"]
+    })
 
     return render_result
-

@@ -1,105 +1,16 @@
 import bpy
 bpy.ops.wm.read_homefile(use_empty=True)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [0, 0, 0]
-obj.scale = [1, 1, 1]
+bpy.ops.mesh.primitive_cylinder_add(location=[0.11778419997221379, -0.7000874129151526, 10])
+obj = bpy.context.active_object
+obj.scale = [10, 1, 1]
 obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [2, 0, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [4, 0, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [6, 0, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [8, 0, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [0, 2, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [2, 2, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [4, 2, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [6, 2, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/tree.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [8, 2, 0]
-obj.scale = [1, 1, 1]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='TreeMaterial')
-material.diffuse_color = [0.2, 0.6, 0.2, 1.0]
-obj.data.materials.append(material)
-bpy.ops.import_scene.obj(filepath=r"assets/house.obj")
-obj = bpy.context.selected_objects[0]
-bpy.context.view_layer.objects.active = obj
-obj.location = [2.211633379361592, -0.38277652280662267, 0]
-obj.scale = [2, 2, 2]
-obj.rotation_euler = [0, 0, 0]
-material = bpy.data.materials.new(name='HouseMaterial')
-material.diffuse_color = [1.0, 0.0, 0.0, 1.0]
-obj.data.materials.append(material)
-bpy.ops.object.camera_add(location=[0, 10, 10])
+bpy.ops.mesh.primitive_cone_add(location=[1.7763391456812307, 4.474869353506769, 5])
+obj = bpy.context.active_object
+obj.scale = [2, 1, 1]
+obj.rotation_euler = [0, 0, 90]
+bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, -0.1))
+bpy.ops.object.light_add(type='SUN', location=(5, 5, 5))
+bpy.ops.object.camera_add(location=[5, -5, 5])
 cam = bpy.context.object
 bpy.context.scene.camera = cam
 bpy.ops.object.empty_add(type='PLAIN_AXES', location=(0, 0, 0))

@@ -5,50 +5,65 @@ SCRIPT_TEMPLATE = Template("""
 import bpy
 from mathutils import Vector
 
-# Clear default scene
+# Clear scene
 bpy.ops.wm.read_homefile(use_empty=True)
 
+def add_object(obj):
+    obj_type = obj["type"]
+
+    if obj_type == "cube":
+        bpy.ops.mesh.primitive_cube_add(location=obj["position"])
+    elif obj_type == "sphere":
+        bpy.ops.mesh.primitive_uv_sphere_add(location=obj["position"])
+    elif obj_type == "plane":
+        bpy.ops.mesh.primitive_plane_add(location=obj["position"])
+    else:
+        # fallback to cube
+        bpy.ops.mesh.primitive_cube_add(location=obj["position"])
+
+    new_obj = bpy.context.active_object
+
+    # Apply scale
+    new_obj.scale = obj.get("scale", (1, 1, 1))
+
+    # Material
+    mat = bpy.data.materials.new(name="mat")
+
+    color_map = {
+        "red": (1, 0, 0, 1),
+        "blue": (0, 0, 1, 1),
+        "green": (0, 1, 0, 1),
+        "pink": (1.0, 0.4, 0.7, 1)
+    }
+
+    mat.diffuse_color = color_map.get(obj.get("color", "gray"), (0.8, 0.8, 0.8, 1))
+    new_obj.data.materials.append(mat)
+
+
+# Add objects
 {% for obj in objects %}
-# Add {{ obj.type }}
-bpy.ops.mesh.primitive_{{ 'uv_sphere' if obj.type == 'sphere' else obj.type }}_add(
-    location={{ obj.position }},
-    radius={{ obj.radius if obj.radius else 1 }}
-)
-obj = bpy.context.active_object
-mat = bpy.data.materials.new(name="{{ obj.color }}")
-
-{% if obj.color == 'red' %}
-mat.diffuse_color = (1, 0, 0, 1)
-{% elif obj.color == 'blue' %}
-mat.diffuse_color = (0, 0, 1, 1)
-{% elif obj.color == 'green' %}
-mat.diffuse_color = (0, 1, 0, 1)
-{% elif obj.color == 'pink' %}
-mat.diffuse_color = (1.0, 0.4, 0.7, 1)
-{% else %}
-mat.diffuse_color = (0.8, 0.8, 0.8, 1)
-{% endif %}
-
-obj.data.materials.append(mat)
+add_object({
+    "type": "{{ obj.type }}",
+    "position": {{ obj.position }},
+    "scale": {{ obj.scale }},
+    "color": "{{ obj.color }}"
+})
 {% endfor %}
 
-# Add light
-bpy.ops.object.light_add(type='{{ lighting }}', location=(3, 3, 5))
+# Add ground (IMPORTANT for visibility)
+bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, -0.1))
 
-# Add camera and point it at the origin
+# Add light
+bpy.ops.object.light_add(type='{{ lighting }}', location=(5, 5, 5))
+
+# Add camera
 bpy.ops.object.camera_add(location={{ camera.position }})
 cam = bpy.context.object
 bpy.context.scene.camera = cam
 
-# Add empty object at origin for camera to track
-bpy.ops.object.empty_add(type='PLAIN_AXES', location=(0, 0, 0))
-target = bpy.context.object
-
-# Add Track To constraint so camera looks at origin
-track_to = cam.constraints.new(type='TRACK_TO')
-track_to.target = target
-track_to.track_axis = 'TRACK_NEGATIVE_Z'
-track_to.up_axis = 'UP_Y'
+# Look at origin
+direction = Vector((0, 0, 0)) - cam.location
+cam.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
 """)
 
 def run(scene_plan: dict) -> str:
@@ -61,17 +76,24 @@ def run(scene_plan: dict) -> str:
     objects = []
     for obj in scene_plan.get("objects", []):
         objects.append({
-            "type": obj.get("type", "cube"),  # default to cube
-            "position": obj.get("position", [0, 0, 0]),
-            "color": obj.get("color", "gray"),
-            "radius": obj.get("radius", 1)
-        })
+        "type": obj.get("type", "cube"),
+        "position": obj.get("position", [0, 0, 0]),
+        "scale": obj.get("scale", [1, 1, 1]),   # ✅ ADD THIS
+        "color": obj.get("color", "gray")
+    })
 
     # ✅ Set camera position
     camera = scene_plan.get("camera", {"position": [5, -5, 5]})
     if "position" not in camera:
         camera["position"] = [5, -5, 5]
-
+    if not objects:
+        print("⚠️ No objects found, adding default cube")
+        objects.append({
+            "type": "cube",
+            "position": [0, 0, 0],
+            "scale": [1, 1, 1],
+            "color": "gray"
+        })
     # ✅ Render the script
     script_code = SCRIPT_TEMPLATE.render(
         objects=objects,
