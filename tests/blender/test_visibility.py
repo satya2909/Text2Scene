@@ -129,27 +129,15 @@ def check_camera_switch(measure_subject):
 
 
 def check_unkeyed_edit_is_preserved(measure_subject):
-    import bpy
-
     scene, cube = fixture()
     cube.keyframe_insert(data_path="location", frame=1)
     scene.frame_set(1)
     cube.location.x = 7
-    frame_changes = []
 
-    def track_live_evaluation(changed_scene, depsgraph):
-        frame_changes.append(changed_scene.frame_current)
-
-    bpy.app.handlers.frame_change_post.append(track_live_evaluation)
-    try:
-        result = measure_subject(scene, [cube.name], 10)
-    finally:
-        bpy.app.handlers.frame_change_post.remove(track_live_evaluation)
-
+    result = measure_subject(scene, [cube.name], 10)
     assert result["bounds"] == [0.375, 0.375, 0.625, 0.625]
     assert cube.location.x == 7
     assert (scene.frame_current, scene.frame_subframe) == (1, 0)
-    assert frame_changes == []
 
 
 def check_non_camera_object(measure_subject):
@@ -161,6 +149,50 @@ def check_non_camera_object(measure_subject):
     assert result["reason"] == "unsupported_camera_type"
     assert result["bounds"] is None
     assert scene.camera == cube
+
+
+def check_edit_mode_geometry_is_unknown(measure_subject):
+    import bmesh
+    import bpy
+
+    scene, cube = fixture()
+    bpy.ops.object.mode_set(mode="EDIT")
+    mesh = bmesh.from_edit_mesh(cube.data)
+    for vertex in mesh.verts:
+        vertex.co.x += 9
+    bmesh.update_edit_mesh(cube.data)
+    original_coordinates = sorted(tuple(vertex.co) for vertex in mesh.verts)
+
+    result = measure_subject(scene, [cube.name], 1)
+    assert result["status"] == "unknown", result
+    assert result["reason"] == "live_edit_mode"
+    assert result["bounds"] is None
+    assert cube.mode == "EDIT"
+    assert sorted(tuple(vertex.co) for vertex in mesh.verts) == original_coordinates
+
+
+def check_frame_handlers_are_unknown(measure_subject):
+    import bpy
+
+    scene, cube = fixture()
+    frame_changes = []
+
+    def move_subject(changed_scene, depsgraph):
+        frame_changes.append(changed_scene.frame_current)
+        cube.location.x = 9 if changed_scene.frame_current == 10 else 0
+
+    for handlers in (bpy.app.handlers.frame_change_pre, bpy.app.handlers.frame_change_post):
+        handlers.append(move_subject)
+        try:
+            result = measure_subject(scene, [cube.name], 10)
+            assert result["status"] == "unknown", result
+            assert result["reason"] == "live_frame_change_handlers"
+            assert result["bounds"] is None
+            assert cube.location.x == 0
+            assert scene.frame_current == 1
+            assert frame_changes == []
+        finally:
+            handlers.remove(move_subject)
 
 
 if __name__ == "__main__":
@@ -177,6 +209,8 @@ if __name__ == "__main__":
         check_camera_switch,
         check_unkeyed_edit_is_preserved,
         check_non_camera_object,
+        check_edit_mode_geometry_is_unknown,
+        check_frame_handlers_are_unknown,
     ):
         try:
             check(measure_subject)
@@ -185,4 +219,4 @@ if __name__ == "__main__":
             failed = True
     if failed:
         sys.exit(1)
-    print("SceneCheck visibility checks passed (8)")
+    print("SceneCheck visibility checks passed (10)")

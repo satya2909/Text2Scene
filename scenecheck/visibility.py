@@ -124,6 +124,7 @@ def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int
     """Estimate framing from evaluated bounding boxes and the full camera frame.
 
     The evaluated frame comes from a temporary snapshot in a separate process.
+    Active Edit Mode geometry and live frame callbacks are unsupported.
     Bounds are [left, bottom, right, top] in normalized camera coordinates.
     Projected area is the unclipped area of the enclosing rectangle in units
     of a full frame. Framing estimates use that geometry and the clip planes.
@@ -156,6 +157,13 @@ def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int
         return {**evidence, "reason": "no_subjects"}
     if selected_names - objects_by_name.keys():
         return {**evidence, "reason": "missing_subject"}
+
+    # An edited object can affect the subject indirectly through a modifier.
+    if any(obj.mode == "EDIT" for obj in bpy.data.objects):
+        return {**evidence, "reason": "live_edit_mode"}
+    handlers = bpy.app.handlers
+    if handlers.frame_change_pre or handlers.frame_change_post:
+        return {**evidence, "reason": "live_frame_change_handlers"}
 
     return _measure_snapshot(scene, selected_names, evidence)
 
