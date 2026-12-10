@@ -16,6 +16,19 @@ def fixture(root):
     import bpy
     import scenecheck
 
+    # A shared object can also belong to a collection private to another scene.
+    other = bpy.data.scenes.new("Second scene")
+    private_collection = bpy.data.collections.new("Other scene private collection")
+    other.collection.children.link(private_collection)
+    private_collection.objects.link(bpy.context.scene.objects["Cube"])
+    for scene, filename in ((bpy.context.scene, "approved.png"), (other, "unrelated.png")):
+        image = bpy.data.images.new(filename, width=1, height=1)
+        image.source = "FILE"
+        image.filepath = str(root / filename)
+        world = bpy.data.worlds.new(filename)
+        scene.world = world
+        world.node_tree.nodes.new("ShaderNodeTexEnvironment").image = image
+
     scenecheck.register()
     handle = scenecheck.get_bridge()
     (root / "ready.tmp").write_text(json.dumps([handle.port, handle.token]))
@@ -66,6 +79,10 @@ def test_hosted_gate(tmp_path):
         action("hosted", "granted")
         (tmp_path / "chosen.png").write_bytes(b"replacement data")
         response = request("audit_scene", **audit)
+        serialized = json.dumps(response)
+        assert str(tmp_path / "approved.png") in response["result"]["inventory"]["missing_dependencies"]
+        assert "unrelated.png" not in serialized, "Report disclosed another scene's texture"
+        assert "Other scene private collection" not in serialized
         run = response["result"]["run_id"]
         assert response["allowed_media"] == ["chosen.png"]
         assert base64.b64decode(request("get_media", run_id=run, name="chosen.png")["result"]["data"]) == private

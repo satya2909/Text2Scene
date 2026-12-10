@@ -32,7 +32,10 @@ def check_inventory():
         image = bpy.data.images.new("Missing image", width=1, height=1)
         image.source = "FILE"
         image.filepath = "//missing.png"
-        image.use_fake_user = True
+        image_empty = bpy.data.objects.new("Fixture image", None)
+        scene.collection.objects.link(image_empty)
+        image_empty.empty_display_type = "IMAGE"
+        image_empty.data = image
 
         unsaved = capture_inventory(scene)
         cube.data.vertices[0].co.x += 1

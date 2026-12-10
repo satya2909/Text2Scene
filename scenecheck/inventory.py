@@ -1,5 +1,6 @@
 """Read-only inventory of Blender scene data and external references."""
 
+from collections import defaultdict
 from hashlib import file_digest
 from pathlib import Path
 from uuid import uuid4
@@ -84,7 +85,7 @@ def _nla_animation(owner, track, strip):
 def _animations(scene):
     result = []
     for owner in _animated_ids(scene):
-        data = owner.animation_data
+        data = getattr(owner, "animation_data", None)
         if data is None:
             continue
 
@@ -108,10 +109,36 @@ def _animations(scene):
     return result
 
 
-def _external_dependencies():
+def _scene_paths(scene):
+    # user_map points from each dependency to its consumers; follow the inverse
+    # from the authorized scene, stopping at references to other scenes.
+    dependencies = defaultdict(set)
+    for dependency, users in bpy.data.user_map().items():
+        if not isinstance(dependency, bpy.types.Scene):
+            for user in users:
+                dependencies[user].add(dependency)
+    reachable = {scene}
+    pending = [scene]
+    while pending:
+        new = dependencies[pending.pop()] - reachable
+        reachable.update(new)
+        pending.extend(new)
+
+    for owner, paths in bpy.data.file_path_map(subset=list(reachable)).items():
+        library = owner.library
+        if library and not library.packed_file:
+            yield bpy.path.abspath(library.filepath, library=library.parent)
+        if getattr(owner, "packed_file", None):
+            continue
+        for path in paths:
+            if path:
+                yield bpy.path.abspath(path, library=library)
+
+
+def _external_dependencies(scene):
     missing = set()
     unresolved = set()
-    for reference in bpy.utils.blend_paths(absolute=True, packed=False, local=False):
+    for reference in _scene_paths(scene):
         if not reference:
             continue
         path = Path(reference)
@@ -162,7 +189,7 @@ def capture_inventory(scene: bpy.types.Scene) -> dict:
     coverage = "keyframes" if keyframes else "static"
     if any(animation["keyframe_coverage"] == "unknown" for animation in animations):
         coverage = "unknown"
-    missing, unresolved = _external_dependencies()
+    missing, unresolved = _external_dependencies(scene)
     return {
         "source_path": source_path,
         "source_file_revision": _source_file_revision(source_path),
@@ -194,7 +221,7 @@ def capture_inventory(scene: bpy.types.Scene) -> dict:
                 "name": obj.name_full,
                 "type": obj.type,
                 "parent": obj.parent.name_full if obj.parent else None,
-                "collections": sorted(collection.name_full for collection in obj.users_collection),
+                "collections": sorted(c.name_full for c in obj.users_collection if c in collections),
                 "hide_render": obj.hide_render,
             }
             for obj in sorted(scene.objects, key=lambda item: item.name_full)
