@@ -1,5 +1,6 @@
 """Run from factory startup in background Blender with auto-execution disabled."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -35,8 +36,14 @@ def check_inventory():
         image.use_fake_user = True
 
         unsaved = capture_inventory(scene)
+        cube.data.vertices[0].co.x += 1
+        edited = capture_inventory(scene)
         assert unsaved["source_path"] is None
-        assert unsaved["source_revision"] == capture_inventory(scene)["source_revision"]
+        assert unsaved["source_revision"] != edited["source_revision"]
+        assert {key: value for key, value in unsaved.items() if key != "source_revision"} == {
+            key: value for key, value in edited.items() if key != "source_revision"
+        }
+        assert edited["source_revision"].startswith("snapshot:")
 
         bpy.ops.wm.save_as_mainfile(filepath=str(source))
         original = source.read_bytes()
@@ -47,7 +54,7 @@ def check_inventory():
         json.dumps(inventory, allow_nan=False)
 
         assert inventory["source_path"] == str(source)
-        assert inventory["source_revision"]
+        assert inventory["source_revision"] == f"blend-sha256:{sha256(original).hexdigest()}"
         assert inventory["source_revision"] == capture_inventory(scene)["source_revision"]
         assert inventory["scene_name"] == "Inventory Fixture"
         assert inventory["frame_range"] == [1, 240]
@@ -66,6 +73,14 @@ def check_inventory():
         assert bpy.data.is_dirty == original_dirty
         assert source.read_bytes() == original
         assert source.stat().st_mtime_ns == original_mtime
+
+        cube.data.vertices[0].co.x += 1
+        bpy.ops.ed.undo_push(message="Edit fixture mesh")
+        assert bpy.data.is_dirty
+        dirty = capture_inventory(scene)
+        assert dirty["source_path"] == str(source)
+        assert dirty["source_revision"].startswith("snapshot:")
+        assert dirty["source_revision"] != capture_inventory(scene)["source_revision"]
 
         scene.camera = None
         assert capture_inventory(scene)["camera"] is None

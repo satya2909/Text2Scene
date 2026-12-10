@@ -1,8 +1,8 @@
 """Read-only inventory of Blender scene data and external references."""
 
-from hashlib import file_digest, sha256
-import json
+from hashlib import file_digest
 from pathlib import Path
+from uuid import uuid4
 
 import bpy
 
@@ -68,21 +68,18 @@ def _external_dependencies():
     return sorted(missing), sorted(unresolved)
 
 
-def _source_revision(inventory):
-    source_path = inventory["source_path"]
-    if source_path:
+def _source_revision(source_path):
+    if source_path and not bpy.data.is_dirty:
         try:
             with Path(source_path).open("rb") as source:
                 saved_digest = file_digest(source, "sha256").hexdigest()
         except OSError:
-            saved_digest = None
-        if saved_digest is not None and not bpy.data.is_dirty:
+            pass
+        else:
             return f"blend-sha256:{saved_digest}"
-    else:
-        saved_digest = None
 
-    snapshot = json.dumps([saved_digest, inventory], sort_keys=True).encode()
-    return f"inventory-sha256:{sha256(snapshot).hexdigest()}"
+    # The captured metadata cannot identify all changes in an in-memory scene.
+    return f"snapshot:{uuid4().hex}"
 
 
 def _camera_info(camera):
@@ -141,5 +138,5 @@ def capture_inventory(scene: bpy.types.Scene) -> dict:
         "missing_dependencies": missing,
         "unresolved_dependencies": unresolved,
     }
-    inventory["source_revision"] = _source_revision(inventory)
+    inventory["source_revision"] = _source_revision(inventory["source_path"])
     return inventory
