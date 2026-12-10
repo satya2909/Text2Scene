@@ -117,7 +117,7 @@ async def check_companion(port, token):
     async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as session:
         await session.initialize()
         assert {tool.name for tool in (await session.list_tools()).tools} == {
-            "get_status", "audit_scene", "get_report",
+            "get_status", "audit_scene", "get_report", "get_media",
         }
         response = await session.call_tool("get_status", {})
         assert json.loads(response.content[0].text)["result"]["ready"]

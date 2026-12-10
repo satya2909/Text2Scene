@@ -59,6 +59,12 @@ def get_report(run_id: str) -> dict:
     return _call("get_report", {"run_id": run_id})
 
 
+@server.tool()
+def get_media(run_id: str, name: str) -> dict:
+    """Read a file listed in this audit's allowed_media. Returns MIME type and base64 data."""
+    return _call("get_media", {"run_id": run_id, "name": name})
+
+
 def main():
     server.run(transport="stdio")
 

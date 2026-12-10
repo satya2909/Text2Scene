@@ -1,0 +1,96 @@
+"""Exercise the Blender-side gate through the same endpoint used by the stdio tools."""
+
+import base64
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+if __name__ != "__main__":
+    from test_bridge import blender_binary, wait_file
+
+
+def fixture(root):
+    import bpy
+    import scenecheck
+
+    scenecheck.register()
+    handle = scenecheck.get_bridge()
+    (root / "ready.tmp").write_text(json.dumps([handle.port, handle.token]))
+    (root / "ready.tmp").replace(root / "ready")
+    while not (root / "stop").exists():
+        if (root / "hosted").exists():
+            assert bpy.ops.scenecheck.hosted_run(media_path=str(root / "chosen.png")) == {"FINISHED"}
+            (root / "hosted").rename(root / "granted")
+        if (root / "local").exists():
+            assert bpy.ops.scenecheck.audit(frame_limit=1) == {"FINISHED"}
+            (root / "local").rename(root / "audited")
+        if (root / "reload").exists():
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            (root / "reload").rename(root / "loaded")
+        handle.dispatch_pending()
+        time.sleep(.01)
+    scenecheck.unregister()
+
+
+def test_hosted_gate(tmp_path):
+    private = b"selected bytes"
+    (tmp_path / "chosen.png").write_bytes(private)
+    proc = subprocess.Popen([blender_binary(), "-b", "--factory-startup", "--disable-autoexec",
+                             "--python-exit-code", "1", "--python", __file__, "--", str(tmp_path)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        wait_file(tmp_path / "ready", proc)
+        port, token = json.loads((tmp_path / "ready").read_text())
+
+        def request(op, **args):
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+                sock.sendall(json.dumps(dict(operation=op, token=token, schema_version=1,
+                                             arguments=args)).encode() + b"\n")
+                with sock.makefile("rb") as stream:
+                    return json.loads(stream.readline())
+
+        def action(name, marker):
+            (tmp_path / name).touch()
+            wait_file(tmp_path / marker, proc)
+
+        audit = dict(subject_names=[], frame_limit=1)
+        denied = {"schema_version": 1, "error": "consent_required"}
+        for name in ("begin_run", "approve_save", "allow_next_audit"):
+            assert request(name)["error"] == "unknown_operation"
+        action("local", "audited")
+        assert request("audit_scene", **audit) == denied
+        assert request("get_media", run_id="guessed", name="chosen.png") == denied
+        action("hosted", "granted")
+        (tmp_path / "chosen.png").write_bytes(b"replacement data")
+        response = request("audit_scene", **audit)
+        run = response["result"]["run_id"]
+        assert response["allowed_media"] == ["chosen.png"]
+        assert base64.b64decode(request("get_media", run_id=run, name="chosen.png")["result"]["data"]) == private
+        assert request("get_media", run_id=run, name="../unlisted.png") == denied
+        assert request("get_media", run_id="other", name="chosen.png") == denied
+        (tmp_path / "audited").unlink()
+        action("local", "audited")
+        assert request("get_media", run_id=run, name="chosen.png") == denied
+        assert request("get_report", run_id=run) == denied
+        (tmp_path / "granted").unlink()
+        action("hosted", "granted")
+        run = request("audit_scene", **audit)["result"]["run_id"]
+        action("reload", "loaded")
+        assert request("get_report", run_id=run) == denied
+        assert request("get_media", run_id=run, name="chosen.png") == denied
+    finally:
+        (tmp_path / "stop").touch()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    assert proc.returncode == 0, proc.stdout.read()
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    fixture(Path(sys.argv[-1]))

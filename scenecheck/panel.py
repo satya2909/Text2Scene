@@ -1,6 +1,7 @@
 """Local SceneCheck audit controls for the 3D View sidebar."""
 
 from pathlib import Path
+from dataclasses import replace
 from textwrap import wrap
 
 import bpy
@@ -9,7 +10,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from .audit import run_audit
-from . import get_bridge_error
+from . import consent, get_bridge, get_bridge_error
 from .contracts import report_to_json
 
 
@@ -29,6 +30,7 @@ def _current_report(context):
 def _clear_report(_unused=None):
     global _latest
     _latest = None
+    consent.end_run()
 
 
 class SCENECHECK_OT_audit(bpy.types.Operator):
@@ -71,6 +73,8 @@ class SCENECHECK_OT_audit(bpy.types.Operator):
 
     def execute(self, context):
         global _latest
+        bridge = get_bridge()
+        grant = bridge.begin_run("local", []) if bridge else consent.begin_run("local", [])
         subjects = []
         if self.use_selected_subjects:
             subjects = [obj.name_full for obj in context.selected_objects if obj.type in _GEOMETRY_TYPES]
@@ -90,8 +94,60 @@ class SCENECHECK_OT_audit(bpy.types.Operator):
             if context.window:
                 context.window.cursor_set("DEFAULT")
 
-        _latest = (context.scene.session_uid, report)
+        _latest = (context.scene.session_uid, replace(report, run_id=grant.run_id))
         self.report({"INFO"}, f"SceneCheck audited {len(report.sampled_frames)} sampled frames.")
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_hosted_run(bpy.types.Operator):
+    """Allow one audit of this scene and the selected media for a hosted assistant"""
+
+    bl_idname = "scenecheck.hosted_run"
+    bl_label = "Allow Hosted Analysis"
+
+    media_path: StringProperty(name="Optional media file", subtype="FILE_PATH", options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene is not None and get_bridge() is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=510)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text="Your connected assistant can send this audit to its hosted provider.")
+        layout.label(text="Includes scene and object names, camera, materials, animation,")
+        layout.label(text="file paths, render settings, sampled frames and findings.")
+        layout.prop(self, "media_path")
+        if self.media_path:
+            layout.label(text="Also shares the contents of this file (8 MiB maximum):")
+            for line in wrap(bpy.path.abspath(self.media_path), width=65):
+                layout.label(text=line)
+        else:
+            layout.label(text="Media selection is empty. Only the audit will be shared.")
+
+    def execute(self, context):
+        media = [bpy.path.abspath(self.media_path)] if self.media_path else []
+        try:
+            get_bridge().begin_run("hosted", media)
+        except (ValueError, OSError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_end_run(bpy.types.Operator):
+    """Expire assistant access and save approvals for the active run"""
+
+    bl_idname = "scenecheck.end_run"
+    bl_label = "End Run"
+
+    def execute(self, context):
+        if bridge := get_bridge():
+            bridge.revoke()
+        else:
+            consent.end_run()
         return {"FINISHED"}
 
 
@@ -143,6 +199,12 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         layout.operator(SCENECHECK_OT_audit.bl_idname)
+        if bridge := get_bridge():
+            grant = bridge.current_grant(context.scene.session_uid)
+            layout.label(text="Hosted analysis enabled" if grant and grant.mode == "hosted" else "Local only")
+            layout.operator(SCENECHECK_OT_hosted_run.bl_idname)
+            if grant:
+                layout.operator(SCENECHECK_OT_end_run.bl_idname)
         if error := get_bridge_error():
             layout.label(text="Assistant bridge unavailable", icon="ERROR")
             for line in wrap(error, width=32):
@@ -192,7 +254,8 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
             layout.label(text="Export JSON for all findings.")
 
 
-_CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_export_report, SCENECHECK_PT_audit)
+_CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_end_run,
+            SCENECHECK_OT_export_report, SCENECHECK_PT_audit)
 
 
 def register():

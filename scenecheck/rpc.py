@@ -1,6 +1,8 @@
 """Local, authenticated SceneCheck RPC. Only the timer callback accesses Blender."""
 
 from concurrent.futures import Future, TimeoutError
+import base64
+from dataclasses import replace
 import hmac
 from ipaddress import IPv4Address
 import json
@@ -11,6 +13,7 @@ from socketserver import StreamRequestHandler, TCPServer, ThreadingMixIn
 import threading
 
 from .contracts import SCHEMA_VERSION, report_to_json
+from . import consent
 
 
 MAX_REQUEST = 64 * 1024
@@ -96,23 +99,35 @@ class BridgeHandle:
         self.queue_lock = threading.Lock()
         self._grant_generation = 0
         self._scene_uid = None
+        self._grant = None
         self._audit_allowed = False
         self._report = None
 
     def allow_next_audit(self):
         """Grant one audit of the current scene and subsequent access to that report."""
+        return self.begin_run("hosted", [])
+
+    def begin_run(self, mode, allowed_media):
         import bpy
 
-        self._replace_grant(bpy.context.scene.session_uid)
+        self.revoke()
+        grant = consent.begin_run(mode, allowed_media)
+        self._replace_grant(bpy.context.scene.session_uid, grant)
+        return grant
+
+    def current_grant(self, scene_uid):
+        return self._grant if scene_uid == self._scene_uid else None
 
     def revoke(self, *_):
-        self._replace_grant(None)
+        consent.end_run()
+        self._replace_grant(None, None)
 
-    def _replace_grant(self, scene_uid):
+    def _replace_grant(self, scene_uid, grant):
         with self.queue_lock:
             self._grant_generation += 1
             self._scene_uid = scene_uid
-            self._audit_allowed = scene_uid is not None
+            self._grant = grant
+            self._audit_allowed = grant is not None and grant.mode == "hosted"
             self._report = None
 
     def submit(self, request):
@@ -125,7 +140,7 @@ class BridgeHandle:
         if type(version) is not int or version != SCHEMA_VERSION:
             return _error("unsupported_schema")
         operation = request.get("operation")
-        if operation not in ("get_status", "audit_scene", "get_report"):
+        if operation not in ("get_status", "audit_scene", "get_report", "get_media"):
             return _error("unknown_operation")
         args = request.get("arguments")
         if not isinstance(args, dict):
@@ -170,14 +185,24 @@ class BridgeHandle:
 
         if operation == "get_status":
             return _result({"ready": True}) if not args else _error("invalid_arguments")
-        if bpy.context.scene.session_uid != self._scene_uid:
+        grant = self.current_grant(bpy.context.scene.session_uid)
+        if grant is None or grant.mode != "hosted":
             return _error("consent_required")
+        if operation == "get_media":
+            if set(args) != {"run_id", "name"} or not all(isinstance(v, str) for v in args.values()):
+                return _error("invalid_arguments")
+            media = consent.read_media(grant, args["run_id"], args["name"])
+            if media is None:
+                return _error("consent_required")
+            mime, data = media
+            return _result({"mime_type": mime, "data": base64.b64encode(data).decode("ascii")})
         if operation == "get_report":
             if set(args) != {"run_id"} or not isinstance(args["run_id"], str):
                 return _error("invalid_arguments")
-            if self._report is None or self._report["run_id"] != args["run_id"]:
+            if (self._report is None or self._report.run_id != args["run_id"]
+                    or not consent.authorize_report(grant, self._report)):
                 return _error("consent_required")
-            return _result(self._report)
+            return _result(json.loads(report_to_json(self._report)))
         if not self._audit_allowed:
             return _error("consent_required")
         names, limit = args.get("subject_names"), args.get("frame_limit")
@@ -187,8 +212,10 @@ class BridgeHandle:
             return _error("invalid_arguments")
         self._audit_allowed = False
         report = run_audit(bpy.context.scene, names, limit, None)
-        self._report = json.loads(report_to_json(report))
-        return _result(self._report)
+        self._report = replace(report, run_id=grant.run_id)
+        if not consent.authorize_report(grant, self._report):
+            return _error("consent_required")
+        return {**_result(json.loads(report_to_json(self._report))), "allowed_media": grant.allowed_media}
 
 
 def start_bridge(host: str = "127.0.0.1", port: int = 0) -> BridgeHandle:
