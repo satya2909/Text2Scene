@@ -140,6 +140,8 @@ def _source_file_revision(source_path):
 def _camera_info(camera):
     if camera is None:
         return None
+    if camera.type != "CAMERA":
+        return {"name": camera.name_full, "object_type": camera.type}
     data = camera.data
     return {
         "name": camera.name_full,

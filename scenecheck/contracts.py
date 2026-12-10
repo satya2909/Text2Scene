@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass, field
 import json
+from math import isfinite
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -57,9 +58,16 @@ def report_to_json(report: AuditReport) -> str:
     return json.dumps(asdict(report), indent=2, sort_keys=True, allow_nan=False)
 
 
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not isfinite(value):
+        raise ValueError(f"Nonfinite JSON number: {token}")
+    return value
+
+
 def report_from_json(raw: str) -> AuditReport:
     """Deserialize a supported report and validate its findings."""
-    payload = json.loads(raw)
+    payload = json.loads(raw, parse_float=_finite_float, parse_constant=_finite_float)
     if not isinstance(payload, dict):
         raise ValueError("Audit report JSON must be an object")
     _check_schema_version(payload.get("schema_version"))

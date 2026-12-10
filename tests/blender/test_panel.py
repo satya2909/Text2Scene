@@ -78,6 +78,12 @@ def check_panel():
             assert source.read_bytes() == original and source.stat().st_mtime_ns == modified_at
             assert not (root / "fixture.json").exists()
 
+            scene.camera = cube
+            assert bpy.ops.scenecheck.audit(frame_limit=1, use_selected_subjects=False) == {"FINISHED"}
+            invalid = export_report(bpy, root / "invalid-camera.json")
+            assert invalid["inventory"]["camera"]["name"] == cube.name
+            assert any(f["id"] == "scene.invalid_camera" for f in invalid["findings"])
+            assert scene.camera == cube
             # Loading another file must invalidate the prior report.
             bpy.ops.wm.open_mainfile(filepath=str(source), use_scripts=False)
             assert not bpy.ops.scenecheck.export_report.poll()

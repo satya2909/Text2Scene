@@ -56,7 +56,7 @@ def test_report_rejects_unknown_schema_version(measured_report, version):
 def test_report_rejects_invalid_confidence(measured_report, confidence):
     payload = json.loads(report_to_json(measured_report))
     payload["findings"][0]["confidence"] = confidence
-    with pytest.raises(ValueError, match="confidence"):
+    with pytest.raises(ValueError, match="confidence|Nonfinite JSON number"):
         report_from_json(json.dumps(payload))
 
 
@@ -66,6 +66,17 @@ def test_report_accepts_confidence_endpoints(measured_report, confidence):
     payload["findings"][0]["confidence"] = confidence
     report = report_from_json(json.dumps(payload))
     assert report.findings[0].confidence == confidence
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+@pytest.mark.parametrize("container", ["inventory", "evidence"])
+def test_report_rejects_nested_nonfinite_numbers(measured_report, number, container):
+    payload = json.loads(report_to_json(measured_report))
+    target = payload["inventory"] if container == "inventory" else payload["findings"][0]["evidence"]
+    target["nested"] = [{"value": "NUMBER"}]
+    raw = json.dumps(payload).replace('"NUMBER"', number)
+    with pytest.raises(ValueError):
+        report_from_json(raw)
 
 
 def test_contracts_import_in_plain_python():

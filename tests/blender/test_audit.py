@@ -14,6 +14,63 @@ PNG = bytes.fromhex(
 )
 
 
+def check_non_camera_assignment():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    scene = bpy.context.scene
+    scene.camera = scene.objects["Cube"]
+    report = run_audit(scene, [], 1, None)
+    assert report.inventory["camera"]["name"] == "Cube"
+    assert report.inventory["camera"]["object_type"] == "MESH"
+    error = next(item for item in report.findings if item.id == "scene.invalid_camera")
+    assert error.severity == "error" and error.object_names == ["Cube"]
+    assert report.inventory["artifact_check"]["status"] == "skipped"
+    assert scene.camera == scene.objects["Cube"]
+
+
+def check_render_only_array():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    scene.camera.location = (0, 0, 10)
+    scene.camera.rotation_euler = (0, 0, 0)
+    cube = scene.objects["Cube"]
+    copies = cube.modifiers.new("Render copies", "ARRAY")
+    copies.relative_offset_displace = (10, 0, 0)
+    copies.show_viewport = False
+    report = run_audit(scene, ["Cube"], 1, None)
+    finding = next(item for item in report.findings if item.id == "subject.camera_framing")
+    assert finding.evidence["status"] == "unknown" and finding.confidence == 0
+    assert finding.evidence["reason"] == "render_geometry_unverified"
+    assert finding.evidence["bounds"] is None
+    assert not copies.show_viewport and copies.show_render
+
+
+def check_render_dependent_constraint():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    subject = scene.objects["Cube"]
+    target = subject.copy()
+    scene.collection.objects.link(target)
+    deform = target.modifiers.new("Render displacement", "DISPLACE")
+    deform.show_viewport = False
+    deform.strength = 100
+    constraint = subject.constraints.new("SHRINKWRAP")
+    constraint.target = target
+    report = run_audit(scene, [subject.name], 1, None)
+    finding = next(item for item in report.findings if item.id == "subject.camera_framing")
+    assert finding.evidence["status"] == "unknown" and finding.confidence == 0
+
+
 def check_missing_camera_and_source_provenance():
     import bpy
 
@@ -240,6 +297,9 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     failed = False
     for check in (
+        check_non_camera_assignment,
+        check_render_only_array,
+        check_render_dependent_constraint,
         check_missing_camera_and_source_provenance,
         check_camera_framing_and_declared_artifacts,
         check_split_png_and_mp4_directories,
@@ -254,4 +314,4 @@ if __name__ == "__main__":
             failed = True
     if failed:
         sys.exit(1)
-    print("SceneCheck audit checks passed (6)")
+    print("SceneCheck audit checks passed (9)")

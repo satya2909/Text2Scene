@@ -122,6 +122,13 @@ def run_audit(
             frames=[scene.frame_current], object_names=[], evidence={"camera": None, "status": "measured"},
             message="There is no active camera at the current frame.", suggested_action="Assign a render camera.",
         ))
+    elif scene.camera.type != "CAMERA":
+        findings.append(Finding(
+            id="scene.invalid_camera", kind="measured", severity="error", confidence=1.0,
+            frames=[scene.frame_current], object_names=[scene.camera.name_full],
+            evidence={"camera": inventory["camera"], "status": "measured"},
+            message="The assigned object cannot serve as a render camera.", suggested_action="Assign a camera object.",
+        ))
     if inventory["missing_dependencies"]:
         findings.append(Finding(
             id="scene.missing_dependencies", kind="measured", severity="warning", confidence=1.0,

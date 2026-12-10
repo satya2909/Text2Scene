@@ -16,6 +16,39 @@ from mathutils import Vector
 _EFFECT_NAME = re.compile(r"(?<![a-z0-9])(?:effects?|vfx|fx)(?![a-z0-9])", re.IGNORECASE)
 
 
+def _has_drivers(data):
+    return data and data.animation_data and bool(data.animation_data.drivers)
+
+
+def _viewport_transform_supported(obj):
+    # Constraints, drivers, and bone/vertex parenting can sample another
+    # object's geometry, even when this object's own stack is empty.
+    while obj:
+        if obj.constraints or _has_drivers(obj) or (obj.parent and obj.parent_type != "OBJECT"):
+            return False
+        obj = obj.parent
+    return True
+
+
+def _viewport_geometry_supported(obj):
+    # A plain mesh and a fixed-count Array with no external inputs use the
+    # same geometry settings in both graphs. Other stacks may branch on
+    # evaluation mode or depend on geometry evaluated elsewhere.
+    if obj.type != "MESH" or obj.instance_type != "NONE" or not _viewport_transform_supported(obj):
+        return False
+    if _has_drivers(obj.data) or _has_drivers(obj.data.shape_keys):
+        return False
+    for modifier in obj.modifiers:
+        if modifier.show_viewport != modifier.show_render:
+            return False
+        if modifier.show_render and not (
+            modifier.type == "ARRAY" and modifier.fit_type == "FIXED_COUNT"
+            and not modifier.use_object_offset and not modifier.start_cap and not modifier.end_cap
+        ):
+            return False
+    return True
+
+
 def _project_subject(scene, subjects, evidence):
     camera = scene.camera
     if camera is None:
@@ -27,6 +60,8 @@ def _project_subject(scene, subjects, evidence):
     camera = camera.evaluated_get(depsgraph)
     if camera.data.type not in {"PERSP", "ORTHO"}:
         return {**evidence, "reason": "unsupported_camera_type"}
+    if not _viewport_transform_supported(camera) or _has_drivers(camera.data):
+        return {**evidence, "reason": "render_geometry_unverified", "object": camera.name_full}
 
     near, far = camera.data.clip_start, camera.data.clip_end
     boxes = []
@@ -34,6 +69,8 @@ def _project_subject(scene, subjects, evidence):
     overlaps_frame = False
     for subject in subjects:
         obj = subject.evaluated_get(depsgraph)
+        if depsgraph.mode == "VIEWPORT" and not _viewport_geometry_supported(obj):
+            return {**evidence, "reason": "render_geometry_unverified", "object": subject.name_full}
         corners = [tuple(corner) for corner in obj.bound_box]
         if not obj.is_evaluated or all(corner == (-1, -1, -1) for corner in corners):
             return {**evidence, "reason": "unavailable_subject_bounds"}
@@ -145,6 +182,7 @@ def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int
     }
     evidence = {
         "frame": frame,
+        "evaluation_mode": "viewport",
         "status": "unknown",
         "bounds": None,
         "in_frame": None,
