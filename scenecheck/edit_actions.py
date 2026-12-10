@@ -155,22 +155,35 @@ def _aim_camera(scene, camera, action, animated):
     ):
         raise ValueError("Camera aim requires an unparented Euler camera with a direct rotation")
     _require_static(animated, camera, "delta_rotation_euler")
+
+    def evaluated_pair(layer):
+        layer.update()
+        graph = layer.depsgraph
+        evaluated_camera = camera.evaluated_get(graph)
+        evaluated_target = target.evaluated_get(graph)
+        if evaluated_camera.is_evaluated and evaluated_target.is_evaluated:
+            return evaluated_camera, evaluated_target
+        return None
+
+    # The per-layer eye toggle can hide an object that Blender still evaluates.
+    # A globally disabled object can instead return its original, stale data.
     layer = next(
         (
             layer for layer in scene.view_layers
-            if camera.visible_get(view_layer=layer) and target.visible_get(view_layer=layer)
+            if layer.objects.get(camera.name) == camera
+            and layer.objects.get(target.name) == target
+            and evaluated_pair(layer) is not None
         ),
         None,
     )
     if layer is None:
-        raise ValueError("Camera and aim target must be visible in a shared view layer")
+        raise ValueError("Camera and aim target must be evaluated in a shared view layer")
 
     def evaluated_direction():
-        layer.update()
-        evaluated_camera = camera.evaluated_get(layer.depsgraph)
-        evaluated_target = target.evaluated_get(layer.depsgraph)
-        if not (evaluated_camera.is_evaluated and evaluated_target.is_evaluated):
+        pair = evaluated_pair(layer)
+        if pair is None:
             raise ValueError("Camera and aim target must both be evaluated")
+        evaluated_camera, evaluated_target = pair
         camera_matrix = evaluated_camera.matrix_world.copy()
         direction = evaluated_target.matrix_world.translation - camera_matrix.translation
         if not all(isfinite(component) for component in direction) or direction.length_squared <= 1e-12:

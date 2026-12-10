@@ -177,6 +177,32 @@ def check_dependent_aim(hidden=False):
     assert cube.matrix_world == original_target
 
 
+def check_eye_hidden_aim():
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    layer = bpy.context.view_layer
+    camera = scene.objects["Camera"]
+    cube = scene.objects["Cube"]
+    cube.hide_set(True, view_layer=layer)
+    cube.location = (3, 2, 1)
+    layer.update()
+    assert not cube.visible_get(view_layer=layer)
+    evaluated_target = cube.evaluated_get(layer.depsgraph)
+    assert evaluated_target.is_evaluated
+    assert tuple(evaluated_target.matrix_world.translation) == (3, 2, 1)
+
+    result = _apply(scene, _action("camera", "Camera", "target", "Cube"))
+    assert result.changes[0].property == "rotation_euler"
+    camera_matrix = camera.evaluated_get(layer.depsgraph).matrix_world
+    target_position = cube.evaluated_get(layer.depsgraph).matrix_world.translation
+    forward = -camera_matrix.to_3x3().col[2].normalized()
+    direction = (target_position - camera_matrix.translation).normalized()
+    assert forward.dot(direction) > 0.99999
+    assert cube.hide_get(view_layer=layer)
+
+
 def run():
     import bpy
     from mathutils import Vector
@@ -294,4 +320,5 @@ if __name__ == "__main__":
     check_empty_action()
     check_dependent_aim()
     check_dependent_aim(hidden=True)
+    check_eye_hidden_aim()
     print("Typed Blender repair checks passed")
