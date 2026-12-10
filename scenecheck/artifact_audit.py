@@ -99,8 +99,10 @@ def _inspect_frame(path):
     return None
 
 
-def audit_png_frames(directory: Path, filenames: Iterable[tuple[int, str]]) -> list[Finding]:
-    """Inspect specific frame filenames and separately record any MP4 files."""
+def audit_png_frames(
+    paths: Iterable[tuple[int, Path]], *, pattern: str, start: int, end: int, step: int,
+) -> list[Finding]:
+    """Inspect the declared frame paths and record the coverage of the check."""
     descriptions = {
         "missing_frame": "The expected PNG frame is missing.",
         "empty_frame": "The expected PNG frame is empty.",
@@ -108,10 +110,14 @@ def audit_png_frames(directory: Path, filenames: Iterable[tuple[int, str]]) -> l
         "unreadable_frame": "The expected PNG frame could not be read.",
     }
     findings = []
-    for frame, filename in filenames:
-        path = directory / filename
+    directories = set()
+    expected = passed = 0
+    for frame, path in paths:
+        directories.add(str(path.parent))
+        expected += 1
         problem = _inspect_frame(path)
         if problem is None:
+            passed += 1
             continue
         kind, reason = problem
         readable = kind != "unreadable_frame"
@@ -121,28 +127,49 @@ def audit_png_frames(directory: Path, filenames: Iterable[tuple[int, str]]) -> l
             evidence={"path": str(path), "reason": reason, "status": "measured" if readable else "unknown"},
             message=descriptions[kind], suggested_action="Check the render output for this frame.",
         ))
+    findings.append(Finding(
+        id="artifact.sequence_check", kind="measured", severity="info", confidence=1.0,
+        frames=[], object_names=[],
+        evidence={
+            "status": "measured",
+            "directories": sorted(directories),
+            "pattern": pattern,
+            "frame_range": [start, end],
+            "frame_step": step,
+            "expected_file_count": expected,
+            "passed_structure_count": passed,
+            "validation_level": "png_structure_and_crc",
+            "pixel_decodability": "unknown",
+        },
+        message=f"{passed} of {expected} expected PNG files passed structure and checksum checks.",
+        suggested_action="",
+    ))
+    return findings
 
+
+def observe_mp4_files(directory: Path) -> list[Finding]:
+    """Record MP4 presence separately from any sequence inspection."""
     try:
         videos = sorted(str(path) for path in directory.iterdir() if path.suffix.lower() == ".mp4" and path.is_file())
     except (FileNotFoundError, NotADirectoryError):
-        videos = []
+        return []
     except OSError:
-        findings.append(Finding(
+        return [Finding(
             id="artifact.mp4_presence_unknown", kind="measured", severity="info", confidence=0.0,
             frames=[], object_names=[], evidence={"directory": str(directory), "status": "unknown"},
             message="MP4 presence could not be checked.", suggested_action="Check access to the output directory.",
-        ))
-        videos = []
+        )]
     if videos:
-        findings.append(Finding(
+        return [Finding(
             id="artifact.mp4_present", kind="measured", severity="info", confidence=1.0,
             frames=[], object_names=[], evidence={"paths": videos, "integrity": "unknown", "status": "measured"},
             message="MP4 files are present in the output directory.", suggested_action="",
-        ))
-    return findings
+        )]
+    return []
 
 
 def audit_sequence(directory: Path, stem: str, start: int, end: int) -> list[Finding]:
     """Check the inclusive sequence declared as stem + four-digit frame + .png."""
-    filenames = ((frame, f"{stem}{frame:04d}.png") for frame in range(start, end + 1))
-    return audit_png_frames(directory, filenames)
+    directory = directory.absolute()
+    paths = ((frame, directory / f"{stem}{frame:04d}.png") for frame in range(start, end + 1))
+    return audit_png_frames(paths, pattern=f"{stem}####.png", start=start, end=end, step=1) + observe_mp4_files(directory)

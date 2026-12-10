@@ -4,6 +4,14 @@ from hashlib import sha256
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from traceback import print_exc
+
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
+    "0000000c49444154789c63606060000000040001f6173855"
+    "0000000049454e44ae426082"
+)
 
 
 def check_missing_camera_and_source_provenance():
@@ -62,7 +70,6 @@ def check_camera_framing_and_declared_artifacts():
     scene = bpy.context.scene
     scene.frame_start, scene.frame_end, scene.frame_step = 1, 5, 2
     scene.render.image_settings.file_format = "PNG"
-    scene.render.filepath = "//renders/shot_##_right"
     camera = scene.camera
     camera.location = (0, 0, 10)
     camera.rotation_euler = (0, 0, 0)
@@ -78,6 +85,7 @@ def check_camera_framing_and_declared_artifacts():
 
     with TemporaryDirectory() as directory:
         directory = Path(directory)
+        scene.render.filepath = "//shot_##_right"
         (directory / "shot_03_right.png").touch()
         report = run_audit(scene, ["Cube"], 2, directory)
 
@@ -92,7 +100,7 @@ def check_camera_framing_and_declared_artifacts():
     assert all(evidence["occlusion"] == "unknown" for evidence in measurements.values())
     artifacts = {
         finding.frames[0]: (finding.id, Path(finding.evidence["path"]).name)
-        for finding in report.findings if finding.id.startswith("artifact.")
+        for finding in report.findings if finding.id.startswith("artifact.") and finding.frames
     }
     assert artifacts == {
         1: ("artifact.missing_frame", "shot_01_right.png"),
@@ -102,8 +110,112 @@ def check_camera_framing_and_declared_artifacts():
     assert (scene.frame_current, scene.frame_subframe, cube.location.x) == (2, 0.25, 7)
 
 
+def check_split_png_and_mp4_directories():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end, scene.frame_step = 1, 3, 2
+    scene.render.image_settings.file_format = "PNG"
+    with TemporaryDirectory() as directory:
+        root = Path(directory) / "renders"
+        frames = root / "frames"
+        frames.mkdir(parents=True)
+        (frames / "dive_0001.png").write_bytes(PNG)
+        empty_frame = frames / "dive_0003.png"
+        empty_frame.touch()
+        video = root / "dive.mp4"
+        video.touch()
+        scene.render.filepath = "//renders/frames/dive_"
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(directory) / "fixture.blend"))
+
+        report = run_audit(scene, [], 1, root)
+        findings = {finding.id: finding.evidence for finding in report.findings}
+        assert "artifact.missing_frame" not in findings, findings
+        assert findings["artifact.empty_frame"]["path"] == str(empty_frame)
+        assert findings["artifact.mp4_present"]["paths"] == [str(video)]
+        info = findings["artifact.sequence_check"]
+        assert info["directories"] == [str(frames)]
+        assert info["pattern"] == "//renders/frames/dive_"
+        assert info["frame_range"] == [1, 3]
+        assert info["frame_step"] == 2
+        assert info["expected_file_count"] == 2
+        assert info["passed_structure_count"] == 1
+        assert info["validation_level"] == "png_structure_and_crc"
+
+        skipped = run_audit(scene, [], 1, None)
+        assert skipped.inventory["artifact_check"]["status"] == "skipped"
+        assert not any(finding.id.startswith("artifact.") for finding in skipped.findings)
+
+
+def check_multiview_individual_filenames():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    scene.frame_start = scene.frame_end = 1
+    scene.render.use_multiview = True
+    scene.render.views_format = "STEREO_3D"
+    scene.render.image_settings.views_format = "INDIVIDUAL"
+    scene.render.image_settings.file_format = "PNG"
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        scene.render.filepath = "//shot_##"
+        (root / "shot_01_L.png").write_bytes(PNG)
+
+        missing = run_audit(scene, [], 1, root)
+        failures = [finding for finding in missing.findings if finding.frames]
+        assert [(item.id, Path(item.evidence["path"]).name) for item in failures] == [
+            ("artifact.missing_frame", "shot_01_R.png"),
+        ]
+
+        (root / "shot_01_R.png").write_bytes(PNG)
+        complete = run_audit(scene, [], 1, root)
+        summary, = complete.findings
+        assert summary.id == "artifact.sequence_check"
+        assert summary.evidence["expected_file_count"] == 2
+        assert summary.evidence["passed_structure_count"] == 2
+
+
+def check_unresolved_png_pattern_keeps_video_observation():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    scene.frame_start = scene.frame_end = 1
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.filepath = "//{invalid_variable}/shot_##"
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "shot.mp4").touch()
+        report = run_audit(scene, [], 1, root)
+
+    assert report.inventory["artifact_check"]["status"] == "unknown"
+    assert {finding.id for finding in report.findings} == {
+        "artifact.unresolved_sequence", "artifact.mp4_present",
+    }
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    check_missing_camera_and_source_provenance()
-    check_camera_framing_and_declared_artifacts()
-    print("SceneCheck audit checks passed (2)")
+    failed = False
+    for check in (
+        check_missing_camera_and_source_provenance,
+        check_camera_framing_and_declared_artifacts,
+        check_split_png_and_mp4_directories,
+        check_multiview_individual_filenames,
+        check_unresolved_png_pattern_keeps_video_observation,
+    ):
+        try:
+            check()
+        except Exception:
+            print_exc()
+            failed = True
+    if failed:
+        sys.exit(1)
+    print("SceneCheck audit checks passed (5)")

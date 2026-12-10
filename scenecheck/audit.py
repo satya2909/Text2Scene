@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .artifact_audit import audit_png_frames
+from .artifact_audit import audit_png_frames, observe_mp4_files
 from .contracts import AuditReport, Finding, new_run_id
 from .frame_selection import select_frames
 from .inventory import capture_inventory
@@ -53,25 +53,58 @@ def _subject_findings(scene, subjects, frames):
     return findings
 
 
-def _artifact_findings(scene, output_directory, start, end):
-    if scene.render.image_settings.file_format != "PNG":
-        return [Finding(
-            id="artifact.unsupported_format", kind="measured", severity="info", confidence=0.0,
-            frames=[], object_names=[], evidence={"status": "unknown", "format": scene.render.image_settings.file_format},
-            message="Frame integrity checks support PNG sequences.", suggested_action="",
-        )]
+def _unknown_sequence(finding_id, message, evidence):
+    return [Finding(
+        id=finding_id, kind="measured", severity="info", confidence=0.0,
+        frames=[], object_names=[], evidence={**evidence, "status": "unknown"},
+        message=message, suggested_action="",
+    )]
 
-    filenames = (
-        (frame, Path(scene.render.frame_path(frame=frame)).name)
+
+def _inspect_artifacts(scene, output_directory, start, end):
+    if output_directory is None:
+        return {"status": "skipped", "reason": "no_output_root"}, []
+
+    root = output_directory.absolute()
+    videos = observe_mp4_files(root)
+    render = scene.render
+    settings = render.image_settings
+    state = {"status": "unknown", "output_root": str(root)}
+    if settings.file_format != "PNG":
+        return state, _unknown_sequence(
+            "artifact.unsupported_format", "Frame integrity checks support PNG sequences.",
+            {"format": settings.file_format},
+        ) + videos
+
+    views = [""]
+    if render.use_multiview:
+        views = [view.name for view in render.views if view.use]
+        if settings.views_format != "INDIVIDUAL" or not views:
+            return state, _unknown_sequence(
+                "artifact.unsupported_views", "PNG inspection could not determine the files for this multiview layout.",
+                {"views_format": settings.views_format, "views": views},
+            ) + videos
+
+    # Blender resolves saved-file-relative paths. Unsaved relative paths use the supplied root.
+    paths = (
+        (frame, root / Path(render.frame_path(frame=frame, view=view)))
         for frame in range(start, end + 1, scene.frame_step)
+        for view in views
     )
-    return audit_png_frames(output_directory, filenames)
+    try:
+        sequence = audit_png_frames(paths, pattern=render.filepath, start=start, end=end, step=scene.frame_step)
+    except RuntimeError as error:
+        return state, _unknown_sequence(
+            "artifact.unresolved_sequence", "Blender could not resolve the PNG render path.",
+            {"pattern": render.filepath, "reason": str(error)},
+        ) + videos
+    return {**state, "status": "inspected", "views": [view for view in views if view]}, sequence + videos
 
 
 def run_audit(
     scene: "bpy.types.Scene", subject_names: list[str], frame_limit: int, output_directory: Path | None,
 ) -> AuditReport:
-    """Audit the live scene read-only. Pass an output directory to opt into artifact checks."""
+    """Audit read-only, optionally checking the declared PNGs and the output root for MP4s."""
     inventory = capture_inventory(scene)
     subjects = sorted(set(subject_names))
     start, end = inventory["frame_range"]
@@ -102,8 +135,8 @@ def run_audit(
         ))
 
     findings.extend(_subject_findings(scene, subjects, frames))
-    if output_directory is not None:
-        findings.extend(_artifact_findings(scene, output_directory, start, end))
+    inventory["artifact_check"], artifact_findings = _inspect_artifacts(scene, output_directory, start, end)
+    findings.extend(artifact_findings)
     return AuditReport(
         run_id=new_run_id(), source_path=inventory["source_path"], source_revision=inventory["source_revision"],
         sampled_frames=frames, findings=findings, inventory=inventory,
