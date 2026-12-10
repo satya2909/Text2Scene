@@ -26,6 +26,9 @@ def _viewport_transform_supported(obj):
     while obj:
         if obj.constraints or _has_drivers(obj) or (obj.parent and obj.parent_type != "OBJECT"):
             return False
+        if obj.parent and obj.parent.type == "CURVE" and obj.parent.data.use_path:
+            # Even ordinary object parenting can follow the evaluated path.
+            return False
         obj = obj.parent
     return True
 

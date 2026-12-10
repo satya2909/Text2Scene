@@ -51,6 +51,33 @@ def check_render_only_array():
     assert not copies.show_viewport and copies.show_render
 
 
+def check_curve_path_parent_render_hook():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    scene.camera.location = (0, 0, 10)
+    scene.camera.rotation_euler = (0, 0, 0)
+    bpy.ops.curve.primitive_bezier_curve_add()
+    path = bpy.context.object
+    path.data.use_path = True
+    cube = scene.objects["Cube"]
+    cube.parent = path
+    target = bpy.data.objects.new("Render path displacement", None)
+    scene.collection.objects.link(target)
+    hook = path.modifiers.new("Render path hook", "HOOK")
+    hook.object = target
+    hook.vertex_indices_set(list(range(6)))
+    hook.show_viewport = False
+    target.location.x = 40
+    report = run_audit(scene, [cube.name], 1, None)
+    finding = next(item for item in report.findings if item.id == "subject.camera_framing")
+    assert finding.evidence["framing"] == "unknown" and finding.confidence == 0
+    assert finding.evidence["reason"] == "render_geometry_unverified"
+
+
 def check_render_dependent_constraint():
     import bpy
 
@@ -299,6 +326,7 @@ if __name__ == "__main__":
     for check in (
         check_non_camera_assignment,
         check_render_only_array,
+        check_curve_path_parent_render_hook,
         check_render_dependent_constraint,
         check_missing_camera_and_source_provenance,
         check_camera_framing_and_declared_artifacts,
@@ -314,4 +342,4 @@ if __name__ == "__main__":
             failed = True
     if failed:
         sys.exit(1)
-    print("SceneCheck audit checks passed (9)")
+    print("SceneCheck audit checks passed (10)")

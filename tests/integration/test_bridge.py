@@ -1,0 +1,125 @@
+"""Exercise the companion against an isolated headless Blender process."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+if __name__ != "__main__":
+    import pytest
+
+
+def blender_fixture(directory):
+    import bpy
+    from scenecheck.rpc import start_bridge, stop_bridge
+
+    try:
+        start_bridge("0.0.0.0")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted non-loopback bind")
+    handle = start_bridge()
+    ready = directory / "endpoint"
+    ready.with_suffix(".tmp").write_text(json.dumps([handle.port, handle.token]))
+    ready.with_suffix(".tmp").replace(ready)
+    frame = bpy.context.scene.frame_current
+    while not (directory / "stop").exists():
+        if (directory / "grant").exists():
+            handle.allow_next_audit()
+            (directory / "grant").rename(directory / "granted")
+        if (directory / "revoke").exists():
+            handle.revoke()
+            (directory / "revoke").rename(directory / "revoked")
+        handle.dispatch_pending()
+        time.sleep(.01)
+    stop_bridge(handle)
+    assert bpy.context.scene.frame_current == frame
+
+
+def wait_file(path, process):
+    deadline = time.monotonic() + 30
+    while not path.exists():
+        if process.poll() is not None:
+            pytest.fail(process.stdout.read())
+        assert time.monotonic() < deadline, f"Timeout waiting for {path.name}"
+        time.sleep(.05)
+
+
+def test_bridge(tmp_path):
+    binary = (os.environ.get("BLENDER_BIN") or shutil.which("blender")
+              or r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
+    if not Path(binary).is_file():
+        pytest.skip("Set BLENDER_BIN to run the Blender integration")
+    process = subprocess.Popen([
+        binary, "--background", "--factory-startup", "--disable-autoexec",
+        "--python-exit-code", "1", "--python", __file__, "--", str(tmp_path),
+    ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        wait_file(tmp_path / "endpoint", process)
+        port, token = json.loads((tmp_path / "endpoint").read_text())
+
+        def request(op, args=None, **overrides):
+            payload = dict(schema_version=1, token=token, operation=op, arguments=args or {})
+            payload.update(overrides)
+            with socket.create_connection(("127.0.0.1", port), timeout=20) as sock:
+                sock.sendall(json.dumps(payload).encode() + b"\n")
+                with sock.makefile("rb") as stream:
+                    return json.loads(stream.readline())
+
+        assert request("get_status") == {"schema_version": 1, "result": {"ready": True}}
+        for invalid in [None, "", "wrong"]:
+            assert request("get_status", token=invalid)["error"] == "unauthorized"
+        assert request("get_status", schema_version=2)["error"] == "unsupported_schema"
+        assert request("execute_python")["error"] == "unknown_operation"
+        args = {"subject_names": ["Cube"], "frame_limit": 1}
+        assert request("audit_scene", args)["error"] == "consent_required"
+        assert request("get_report", {"run_id": "unavailable"})["error"] == "consent_required"
+        (tmp_path / "grant").touch()
+        wait_file(tmp_path / "granted", process)
+        assert request("audit_scene", {**args, "frame_limit": 1000000})["error"] == "invalid_arguments"
+        report = request("audit_scene", args)["result"]
+        assert report["schema_version"] == 1 and report["inventory"]["subject_names"] == ["Cube"]
+        assert request("audit_scene", args)["error"] == "consent_required"
+        get = {"run_id": report["run_id"]}
+        assert request("get_report", get)["result"] == report
+        (tmp_path / "revoke").touch()
+        wait_file(tmp_path / "revoked", process)
+        assert request("get_report", get)["error"] == "consent_required"
+        asyncio.run(check_companion(port, token))
+    finally:
+        (tmp_path / "stop").touch()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    assert process.returncode == 0, process.stdout.read()
+
+
+async def check_companion(port, token):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    server = StdioServerParameters(command=sys.executable, args=["-m", "scenecheck.mcp_server"],
+                                 env={**os.environ, "SCENECHECK_PORT": str(port), "SCENECHECK_TOKEN": token})
+    async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as session:
+        await session.initialize()
+        assert {tool.name for tool in (await session.list_tools()).tools} == {
+            "get_status", "audit_scene", "get_report",
+        }
+        response = await session.call_tool("get_status", {})
+        assert json.loads(response.content[0].text)["result"]["ready"]
+        refused = await session.call_tool("audit_scene", {"subject_names": [], "frame_limit": 1})
+        assert refused.isError and "consent_required" in refused.content[0].text
+
+
+if __name__ == "__main__":
+    # Blender's embedded Python does not include pytest.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    blender_fixture(Path(sys.argv[-1]))

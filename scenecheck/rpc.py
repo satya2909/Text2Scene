@@ -1,0 +1,208 @@
+"""Local, authenticated SceneCheck RPC. Only the timer callback accesses Blender."""
+
+from concurrent.futures import Future, TimeoutError
+import hmac
+from ipaddress import IPv4Address
+import json
+from queue import Empty, Full, Queue
+import secrets
+from socketserver import StreamRequestHandler, TCPServer, ThreadingMixIn
+import threading
+
+from .contracts import SCHEMA_VERSION, report_to_json
+
+
+MAX_REQUEST = 64 * 1024
+MAX_RESPONSE = 16 * 1024 * 1024
+RPC_TIMEOUT = 120
+
+
+def _error(code):
+    return {"schema_version": SCHEMA_VERSION, "error": code}
+
+
+def _result(value):
+    return {"schema_version": SCHEMA_VERSION, "result": value}
+
+
+class _Request(StreamRequestHandler):
+    timeout = 5
+
+    def handle(self):
+        try:
+            line = self.rfile.readline(MAX_REQUEST + 1)
+            if len(line) > MAX_REQUEST or not line.endswith(b"\n"):
+                response = _error("invalid_request")
+            else:
+                response = self.server.bridge.submit(json.loads(line))
+            encoded = json.dumps(response, allow_nan=False).encode()
+            if len(encoded) >= MAX_RESPONSE:
+                encoded = json.dumps(_error("response_too_large")).encode()
+            self.wfile.write(encoded + b"\n")
+        except (ValueError, RecursionError):
+            self.wfile.write(json.dumps(_error("invalid_request")).encode() + b"\n")
+        except OSError:
+            pass
+
+
+class _Server(ThreadingMixIn, TCPServer):
+    daemon_threads = True
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+class BridgeHandle:
+    def __init__(self, server):
+        self.server = server
+        self.port = server.server_address[1]
+        self.token = secrets.token_urlsafe(32)
+        self.pending = Queue(maxsize=4)
+        self.closed = threading.Event()
+        self.queue_lock = threading.Lock()
+        self._scene_uid = None
+        self._audit_allowed = False
+        self._report = None
+
+    def allow_next_audit(self):
+        """Grant one audit of the current scene and subsequent access to that report."""
+        import bpy
+
+        self.revoke()
+        self._scene_uid = bpy.context.scene.session_uid
+        self._audit_allowed = True
+
+    def revoke(self, *_):
+        self._scene_uid = None
+        self._audit_allowed = False
+        self._report = None
+
+    def submit(self, request):
+        if not isinstance(request, dict):
+            return _error("invalid_request")
+        token = request.get("token")
+        if not isinstance(token, str) or not token.isascii() or not hmac.compare_digest(token, self.token):
+            return _error("unauthorized")
+        version = request.get("schema_version")
+        if type(version) is not int or version != SCHEMA_VERSION:
+            return _error("unsupported_schema")
+        operation = request.get("operation")
+        if operation not in ("get_status", "audit_scene", "get_report"):
+            return _error("unknown_operation")
+        args = request.get("arguments")
+        if not isinstance(args, dict):
+            return _error("invalid_arguments")
+        future = Future()
+        try:
+            with self.queue_lock:
+                if self.closed.is_set():
+                    return _error("bridge_closed")
+                self.pending.put_nowait((operation, args, future))
+            return future.result(timeout=RPC_TIMEOUT)
+        except Full:
+            return _error("busy")
+        except TimeoutError:
+            future.cancel()
+            return _error("timeout")
+
+    def dispatch_pending(self):
+        """Process at most one request per main-loop turn."""
+        if threading.current_thread() is not threading.main_thread():
+            raise RuntimeError("Blender dispatch requires the main thread")
+        if self.closed.is_set():
+            return None
+        try:
+            operation, args, future = self.pending.get_nowait()
+        except Empty:
+            return .05
+        if future.set_running_or_notify_cancel():
+            try:
+                response = self._dispatch(operation, args)
+            except Exception:
+                response = _error("blender_operation_failed")
+            future.set_result(response)
+        return .01
+
+    def _dispatch(self, operation, args):
+        import bpy
+        from .audit import run_audit
+
+        if operation == "get_status":
+            return _result({"ready": True}) if not args else _error("invalid_arguments")
+        if bpy.context.scene.session_uid != self._scene_uid:
+            return _error("consent_required")
+        if operation == "get_report":
+            if set(args) != {"run_id"} or not isinstance(args["run_id"], str):
+                return _error("invalid_arguments")
+            if self._report is None or self._report["run_id"] != args["run_id"]:
+                return _error("consent_required")
+            return _result(self._report)
+        if not self._audit_allowed:
+            return _error("consent_required")
+        names, limit = args.get("subject_names"), args.get("frame_limit")
+        if (set(args) != {"subject_names", "frame_limit"} or not isinstance(names, list)
+                or len(names) > 64 or not all(isinstance(n, str) and 0 < len(n) <= 1024 for n in names)
+                or type(limit) is not int or not 1 <= limit <= 16):
+            return _error("invalid_arguments")
+        self._audit_allowed = False
+        report = run_audit(bpy.context.scene, names, limit, None)
+        self._report = json.loads(report_to_json(report))
+        return _result(self._report)
+
+
+def start_bridge(host: str = "127.0.0.1", port: int = 0) -> BridgeHandle:
+    import bpy
+
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("Start the bridge on Blender's main thread")
+    address = IPv4Address(host)
+    if not address.is_loopback:
+        raise ValueError("A loopback address is required")
+    server = _Server((str(address), port), _Request)
+    server.slots = threading.BoundedSemaphore(4)
+    handle = BridgeHandle(server)
+    server.bridge = handle
+    handle.timer = handle.dispatch_pending
+
+    def before_load(*_):
+        handle.revoke()
+
+    handle.before_load = bpy.app.handlers.persistent(before_load)
+    bpy.app.handlers.load_pre.append(handle.before_load)
+    bpy.app.timers.register(handle.timer, persistent=True)
+    handle.thread = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
+    handle.thread.start()
+    return handle
+
+
+def stop_bridge(handle: BridgeHandle) -> None:
+    import bpy
+
+    if handle.closed.is_set():
+        return
+    with handle.queue_lock:
+        handle.closed.set()
+    handle.revoke()
+    if bpy.app.timers.is_registered(handle.timer):
+        bpy.app.timers.unregister(handle.timer)
+    if handle.before_load in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(handle.before_load)
+    handle.server.shutdown()
+    handle.server.server_close()
+    handle.thread.join()
+    while True:
+        try:
+            _, _, future = handle.pending.get_nowait()
+        except Empty:
+            break
+        if future.set_running_or_notify_cancel():
+            future.set_result(_error("bridge_closed"))
