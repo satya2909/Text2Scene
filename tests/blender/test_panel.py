@@ -100,7 +100,24 @@ def export_report(bpy, path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def check_local_audit_after_bind_failure():
+    from unittest.mock import patch
+    import bpy
+    import scenecheck
+
+    with patch("socket.socket.bind", side_effect=OSError("Loopback unavailable")):
+        scenecheck.register()
+    try:
+        assert scenecheck.get_bridge() is None
+        assert "Loopback unavailable" in scenecheck.get_bridge_error()
+        assert bpy.ops.scenecheck.audit(frame_limit=1) == {"FINISHED"}
+        assert bpy.ops.scenecheck.export_report.poll()
+    finally:
+        scenecheck.unregister()
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     check_panel()
+    check_local_audit_after_bind_failure()
     print("SceneCheck panel and operators passed (saved and unsaved scenes)")

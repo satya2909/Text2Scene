@@ -9,6 +9,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from .audit import run_audit
+from . import get_bridge_error
 from .contracts import report_to_json
 
 
@@ -142,6 +143,10 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         layout.operator(SCENECHECK_OT_audit.bl_idname)
+        if error := get_bridge_error():
+            layout.label(text="Assistant bridge unavailable", icon="ERROR")
+            for line in wrap(error, width=32):
+                layout.label(text=line)
         report = _current_report(context)
         if report is None:
             return

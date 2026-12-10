@@ -6,6 +6,7 @@ from ipaddress import IPv4Address
 import json
 from queue import Empty, Full, Queue
 import secrets
+import socket
 from socketserver import StreamRequestHandler, TCPServer, ThreadingMixIn
 import threading
 
@@ -46,19 +47,43 @@ class _Request(StreamRequestHandler):
 
 
 class _Server(ThreadingMixIn, TCPServer):
-    daemon_threads = True
+    # ThreadingMixIn joins non-daemon handlers in server_close().
+    def __init__(self, address, handler):
+        super().__init__(address, handler)
+        self.slots = threading.BoundedSemaphore(4)
+        self.clients = set()
+        self.clients_lock = threading.Lock()
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        with self.clients_lock:
+            self.clients.add(request)
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._release_client(request)
+            raise
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self.slots.release()
+            self._release_client(request)
+
+    def _release_client(self, request):
+        with self.clients_lock:
+            self.clients.discard(request)
+        self.slots.release()
+
+    def disconnect_clients(self):
+        with self.clients_lock:
+            for client in self.clients:
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # The handler already closed its socket.
 
 
 class BridgeHandle:
@@ -69,6 +94,7 @@ class BridgeHandle:
         self.pending = Queue(maxsize=4)
         self.closed = threading.Event()
         self.queue_lock = threading.Lock()
+        self._grant_generation = 0
         self._scene_uid = None
         self._audit_allowed = False
         self._report = None
@@ -77,14 +103,17 @@ class BridgeHandle:
         """Grant one audit of the current scene and subsequent access to that report."""
         import bpy
 
-        self.revoke()
-        self._scene_uid = bpy.context.scene.session_uid
-        self._audit_allowed = True
+        self._replace_grant(bpy.context.scene.session_uid)
 
     def revoke(self, *_):
-        self._scene_uid = None
-        self._audit_allowed = False
-        self._report = None
+        self._replace_grant(None)
+
+    def _replace_grant(self, scene_uid):
+        with self.queue_lock:
+            self._grant_generation += 1
+            self._scene_uid = scene_uid
+            self._audit_allowed = scene_uid is not None
+            self._report = None
 
     def submit(self, request):
         if not isinstance(request, dict):
@@ -106,7 +135,7 @@ class BridgeHandle:
             with self.queue_lock:
                 if self.closed.is_set():
                     return _error("bridge_closed")
-                self.pending.put_nowait((operation, args, future))
+                self.pending.put_nowait((operation, args, self._grant_generation, future))
             return future.result(timeout=RPC_TIMEOUT)
         except Full:
             return _error("busy")
@@ -121,12 +150,15 @@ class BridgeHandle:
         if self.closed.is_set():
             return None
         try:
-            operation, args, future = self.pending.get_nowait()
+            operation, args, generation, future = self.pending.get_nowait()
         except Empty:
             return .05
         if future.set_running_or_notify_cancel():
             try:
-                response = self._dispatch(operation, args)
+                if operation != "get_status" and generation != self._grant_generation:
+                    response = _error("consent_required")
+                else:
+                    response = self._dispatch(operation, args)
             except Exception:
                 response = _error("blender_operation_failed")
             future.set_result(response)
@@ -168,7 +200,6 @@ def start_bridge(host: str = "127.0.0.1", port: int = 0) -> BridgeHandle:
     if not address.is_loopback:
         raise ValueError("A loopback address is required")
     server = _Server((str(address), port), _Request)
-    server.slots = threading.BoundedSemaphore(4)
     handle = BridgeHandle(server)
     server.bridge = handle
     handle.timer = handle.dispatch_pending
@@ -197,12 +228,13 @@ def stop_bridge(handle: BridgeHandle) -> None:
     if handle.before_load in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(handle.before_load)
     handle.server.shutdown()
-    handle.server.server_close()
     handle.thread.join()
+    handle.server.disconnect_clients()
     while True:
         try:
-            _, _, future = handle.pending.get_nowait()
+            _, _, _, future = handle.pending.get_nowait()
         except Empty:
             break
         if future.set_running_or_notify_cancel():
             future.set_result(_error("bridge_closed"))
+    handle.server.server_close()

@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 if __name__ != "__main__":
@@ -51,11 +52,16 @@ def wait_file(path, process):
         time.sleep(.05)
 
 
-def test_bridge(tmp_path):
+def blender_binary():
     binary = (os.environ.get("BLENDER_BIN") or shutil.which("blender")
               or r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
     if not Path(binary).is_file():
         pytest.skip("Set BLENDER_BIN to run the Blender integration")
+    return binary
+
+
+def test_bridge(tmp_path):
+    binary = blender_binary()
     process = subprocess.Popen([
         binary, "--background", "--factory-startup", "--disable-autoexec",
         "--python-exit-code", "1", "--python", __file__, "--", str(tmp_path),
@@ -119,7 +125,76 @@ async def check_companion(port, token):
         assert refused.isError and "consent_required" in refused.content[0].text
 
 
+def check_queued_grant():
+    from concurrent.futures import ThreadPoolExecutor
+    from scenecheck.rpc import start_bridge, stop_bridge
+
+    handle = start_bridge()
+    request = dict(schema_version=1, token=handle.token, operation="audit_scene",
+                   arguments={"frame_limit": 1, "subject_names": []})
+    try:
+        with ThreadPoolExecutor(1) as executor:
+            handle.allow_next_audit()
+            waiting = executor.submit(handle.submit, request)
+            wait_queued(handle)
+            handle.revoke()
+            handle.allow_next_audit()
+            handle.dispatch_pending()
+            assert waiting.result().get("error") == "consent_required", "Queued audit consumed replacement grant"
+            fresh = executor.submit(handle.submit, request)
+            wait_queued(handle)
+            handle.dispatch_pending()
+            assert "result" in fresh.result()
+    finally:
+        stop_bridge(handle)
+
+
+def wait_queued(handle):
+    deadline = time.monotonic() + 3
+    while handle.pending.empty():
+        assert time.monotonic() < deadline, "Request did not enter dispatch queue"
+        time.sleep(.01)
+
+
+def check_shutdown_clients():
+    from scenecheck.rpc import start_bridge, stop_bridge
+
+    handle = start_bridge()
+    baseline = set(threading.enumerate())
+    with socket.create_connection(("127.0.0.1", handle.port)) as idle:
+        idle.sendall(b"{")
+        with socket.create_connection(("127.0.0.1", handle.port)) as queued:
+            queued.sendall(json.dumps(dict(schema_version=1, token=handle.token,
+                                           operation="get_status", arguments={})).encode() + b"\n")
+            wait_queued(handle)
+            stop_bridge(handle)
+            assert not set(threading.enumerate()) - baseline, "Request handlers survived bridge shutdown"
+            idle.settimeout(.5)
+            try:
+                assert idle.recv(1) == b""
+            except ConnectionResetError:
+                pass
+
+
+def run_lifecycle_check(check):
+    result = subprocess.run([blender_binary(), "--background", "--factory-startup", "--disable-autoexec",
+                            "--python-exit-code", "1", "--python", __file__, "--", check],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_queued_grant():
+    run_lifecycle_check("check_queued_grant")
+
+
+def test_shutdown_clients():
+    run_lifecycle_check("check_shutdown_clients")
+
+
 if __name__ == "__main__":
     # Blender's embedded Python does not include pytest.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    blender_fixture(Path(sys.argv[-1]))
+    if sys.argv[-1] in ("check_queued_grant", "check_shutdown_clients"):
+        globals()[sys.argv[-1]]()
+    else:
+        blender_fixture(Path(sys.argv[-1]))
