@@ -30,22 +30,75 @@ def _animated_ids(scene):
     return sorted(owners, key=lambda owner: (owner.bl_rna.identifier, owner.name_full))
 
 
+def _animation(owner, source, action, channels, keyframes, mapping):
+    return {
+        "owner": owner.name_full,
+        "owner_type": owner.bl_rna.identifier,
+        "source": source,
+        "action": action.name_full if action is not None else None,
+        "data_paths": sorted({curve.data_path for curve in channels}),
+        "keyframes": sorted({round(frame) for frame in keyframes}),
+        "mapping": mapping,
+    }
+
+
+def _keyframes(channels):
+    return (point.co.x for curve in channels if not curve.mute for point in curve.keyframe_points)
+
+
+def _nla_animation(owner, track, strip):
+    action = strip.action
+    channels = list(_action_channels(action, strip.action_slot)) if action is not None else []
+    keyframes = []
+    mapping = "unknown"
+    if (
+        strip.type == "CLIP"
+        and action is not None
+        and not strip.use_animated_time
+        and strip.repeat == 1
+        and not any(curve.sampled_points for curve in channels)
+    ):
+        mapping = "scene_frames"
+        start, end = strip.action_frame_start, strip.action_frame_end
+        for key in _keyframes(channels):
+            if start <= key <= end:
+                offset = end - key if strip.use_reverse else key - start
+                frame = strip.frame_start + offset * strip.scale
+                if strip.frame_start <= frame <= strip.frame_end:
+                    keyframes.append(frame)
+
+    return {
+        **_animation(owner, "nla", action, channels, keyframes, mapping),
+        "track": track.name,
+        "strip": strip.name,
+        "strip_type": strip.type,
+    }
+
+
 def _animations(scene):
     result = []
     for owner in _animated_ids(scene):
         data = owner.animation_data
-        if data is None or data.action is None:
+        if data is None:
             continue
 
-        action = data.action
-        channels = list(_action_channels(action, data.action_slot))
-        result.append({
-            "owner": owner.name_full,
-            "owner_type": owner.bl_rna.identifier,
-            "action": action.name_full,
-            "data_paths": sorted({curve.data_path for curve in channels}),
-            "keyframes": sorted({round(point.co.x) for curve in channels for point in curve.keyframe_points}),
-        })
+        if data.action is not None:
+            action = data.action
+            channels = list(_action_channels(action, data.action_slot))
+            if data.use_tweak_mode or any(curve.sampled_points for curve in channels):
+                result.append(_animation(owner, "action", action, channels, [], "unknown"))
+            else:
+                result.append(_animation(owner, "action", action, channels, _keyframes(channels), "scene_frames"))
+
+        if data.drivers:
+            result.append(_animation(owner, "drivers", None, data.drivers, [], "unknown"))
+
+        if data.use_nla:
+            has_solo_track = any(track.is_solo for track in data.nla_tracks)
+            for track in data.nla_tracks:
+                if track.mute or (has_solo_track and not track.is_solo):
+                    continue
+                result.extend(_nla_animation(owner, track, strip) for strip in track.strips if not strip.mute)
     return result
 
 
@@ -68,18 +121,14 @@ def _external_dependencies():
     return sorted(missing), sorted(unresolved)
 
 
-def _source_revision(source_path):
-    if source_path and not bpy.data.is_dirty:
-        try:
-            with Path(source_path).open("rb") as source:
-                saved_digest = file_digest(source, "sha256").hexdigest()
-        except OSError:
-            pass
-        else:
-            return f"blend-sha256:{saved_digest}"
-
-    # The captured metadata cannot identify all changes in an in-memory scene.
-    return f"snapshot:{uuid4().hex}"
+def _source_file_revision(source_path):
+    if not source_path:
+        return None
+    try:
+        with Path(source_path).open("rb") as source:
+            return f"blend-sha256:{file_digest(source, 'sha256').hexdigest()}"
+    except OSError:
+        return None
 
 
 def _camera_info(camera):
@@ -98,11 +147,20 @@ def _camera_info(camera):
 def capture_inventory(scene: bpy.types.Scene) -> dict:
     """Capture JSON-ready facts without evaluating another frame or saving."""
     render = scene.render
+    source_path = bpy.data.filepath or None
     collections = {scene.collection, *scene.collection.children_recursive}
     animations = _animations(scene)
+    keyframes = sorted({frame for animation in animations for frame in animation["keyframes"]})
+    coverage = "keyframes" if keyframes else "static"
+    if any(animation["mapping"] == "unknown" for animation in animations):
+        coverage = "unknown"
     missing, unresolved = _external_dependencies()
-    inventory = {
-        "source_path": bpy.data.filepath or None,
+    return {
+        "source_path": source_path,
+        "source_file_revision": _source_file_revision(source_path),
+        # Disk bytes and the dirty flag cannot establish a revision for live Blender data.
+        "source_revision": "unknown",
+        "capture_id": uuid4().hex,
         "scene_name": scene.name_full,
         "frame_range": [scene.frame_start, scene.frame_end],
         "fps": render.fps / render.fps_base,
@@ -134,9 +192,8 @@ def capture_inventory(scene: bpy.types.Scene) -> dict:
             for obj in sorted(scene.objects, key=lambda item: item.name_full)
         ],
         "animations": animations,
-        "keyframes": sorted({frame for animation in animations for frame in animation["keyframes"]}),
+        "keyframes": keyframes,
+        "keyframe_coverage": coverage,
         "missing_dependencies": missing,
         "unresolved_dependencies": unresolved,
     }
-    inventory["source_revision"] = _source_revision(inventory["source_path"])
-    return inventory

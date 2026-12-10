@@ -10,7 +10,6 @@ from tempfile import TemporaryDirectory
 def check_inventory():
     import bpy
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from scenecheck.inventory import capture_inventory
 
     scene = bpy.context.scene
@@ -37,13 +36,7 @@ def check_inventory():
 
         unsaved = capture_inventory(scene)
         cube.data.vertices[0].co.x += 1
-        edited = capture_inventory(scene)
-        assert unsaved["source_path"] is None
-        assert unsaved["source_revision"] != edited["source_revision"]
-        assert {key: value for key, value in unsaved.items() if key != "source_revision"} == {
-            key: value for key, value in edited.items() if key != "source_revision"
-        }
-        assert edited["source_revision"].startswith("snapshot:")
+        unsaved_edited = capture_inventory(scene)
 
         bpy.ops.wm.save_as_mainfile(filepath=str(source))
         original = source.read_bytes()
@@ -54,8 +47,6 @@ def check_inventory():
         json.dumps(inventory, allow_nan=False)
 
         assert inventory["source_path"] == str(source)
-        assert inventory["source_revision"] == f"blend-sha256:{sha256(original).hexdigest()}"
-        assert inventory["source_revision"] == capture_inventory(scene)["source_revision"]
         assert inventory["scene_name"] == "Inventory Fixture"
         assert inventory["frame_range"] == [1, 240]
         assert inventory["fps"] == 24
@@ -75,12 +66,25 @@ def check_inventory():
         assert source.stat().st_mtime_ns == original_mtime
 
         cube.data.vertices[0].co.x += 1
+        assert not bpy.data.is_dirty
+        edited = capture_inventory(scene)
+        assert edited["source_revision"] == "unknown"
+        saved_revision = f"blend-sha256:{sha256(original).hexdigest()}"
+        assert inventory["source_file_revision"] == saved_revision
+        assert inventory["source_revision"] == "unknown"
+        assert edited["source_file_revision"] == saved_revision
+        assert edited["capture_id"] != inventory["capture_id"]
+        assert unsaved["source_path"] is None
+        assert unsaved["source_revision"] == unsaved_edited["source_revision"] == "unknown"
+        assert unsaved["source_file_revision"] is None
+        assert unsaved["capture_id"] != unsaved_edited["capture_id"]
+
         bpy.ops.ed.undo_push(message="Edit fixture mesh")
         assert bpy.data.is_dirty
         dirty = capture_inventory(scene)
         assert dirty["source_path"] == str(source)
-        assert dirty["source_revision"].startswith("snapshot:")
-        assert dirty["source_revision"] != capture_inventory(scene)["source_revision"]
+        assert dirty["source_revision"] == capture_inventory(scene)["source_revision"] == "unknown"
+        assert dirty["source_file_revision"] == saved_revision
 
         scene.camera = None
         assert capture_inventory(scene)["camera"] is None
@@ -89,13 +93,62 @@ def check_inventory():
         assert source.stat().st_mtime_ns == original_mtime
 
 
-if __name__ == "__main__":
-    try:
-        check_inventory()
-    except Exception:
-        # Blender's default --python handling prints errors but can exit zero.
-        import traceback
+def check_nla_keyframes():
+    import bpy
 
-        traceback.print_exc()
+    from scenecheck.inventory import capture_inventory
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    cube = scene.objects["Cube"]
+    for frame, x in [(1, 0), (54, 1), (120, 2)]:
+        cube.location.x = x
+        cube.keyframe_insert(data_path="location", frame=frame)
+
+    animation_data = cube.animation_data
+    action = animation_data.action
+    track = animation_data.nla_tracks.new()
+    track.name = "Fixture track"
+    strip = track.strips.new("Fixture clip", 1, action)
+    strip.scale = 2
+    animation_data.action = None
+    scene.frame_set(35, subframe=0.25)
+
+    inventory = capture_inventory(scene)
+    assert inventory["keyframes"] == [1, 107, 239]
+    assert inventory["keyframe_coverage"] == "keyframes"
+    nla, = inventory["animations"]
+    assert nla["owner"] == "Cube"
+    assert nla["track"] == "Fixture track"
+    assert nla["strip"] == strip.name
+    assert nla["data_paths"] == ["location"]
+    assert nla["mapping"] == "scene_frames"
+
+    strip.use_animated_time = True
+    unsupported = capture_inventory(scene)
+    assert unsupported["keyframe_coverage"] == "unknown"
+    assert unsupported["animations"][0]["mapping"] == "unknown"
+    assert unsupported["keyframes"] == []
+
+    strip.mute = True
+    muted = capture_inventory(scene)
+    assert muted["animations"] == []
+    assert muted["keyframe_coverage"] == "static"
+    assert (scene.frame_current, scene.frame_subframe) == (35, 0.25)
+
+
+if __name__ == "__main__":
+    import traceback
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    failed = False
+    for check in (check_inventory, check_nla_keyframes):
+        try:
+            check()
+        except Exception:
+            traceback.print_exc()
+            failed = True
+    if failed:
+        # Blender's default --python handling prints errors but can exit zero.
         sys.exit(1)
     print("SceneCheck inventory checks passed")
