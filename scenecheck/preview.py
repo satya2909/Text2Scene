@@ -205,6 +205,19 @@ def poll():
     return None
 
 
+def _portable_render_template(scene):
+    import bpy
+    template = scene.render.filepath
+    if not template.startswith("//"):
+        return template
+    # Blender expands tokens before resolving //. Once the directory becomes part of
+    # the template, its literal braces must be escaped while the authored tokens survive.
+    directory = bpy.path.abspath("//", library=scene.library)
+    if not directory:
+        return template
+    return directory.replace("{", "{{").replace("}", "}}") + template[2:]
+
+
 def preview_variations(plans: list[EditPlan], frames: list[int], budget: PreviewBudget) -> PreviewRun:
     import bpy
     global _run
@@ -230,7 +243,7 @@ def preview_variations(plans: list[EditPlan], frames: list[int], budget: Preview
     run = PreviewRun(grant.run_id, root, frames, budget, plans=[asdict(EditPlan(())), *payloads],
                      scene_uid=scene.session_uid, scene_name=scene.name_full,
                      binary=bpy.app.binary_path, source_path=bpy.data.filepath,
-                     render_paths={s.name_full: bpy.path.abspath(s.render.filepath) for s in bpy.data.scenes})
+                     render_paths={s.name_full: _portable_render_template(s) for s in bpy.data.scenes})
     _run = run
     try:
         if run.source_path and Path(run.source_path).is_file():

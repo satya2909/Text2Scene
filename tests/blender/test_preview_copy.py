@@ -13,15 +13,17 @@ def check():
     from scenecheck.edit_plan import parse_edit_plan
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        source = root / "source.blend"
+        source = root / "Source {literal} shots" / "source.blend"
+        source.parent.mkdir()
         scene = bpy.context.scene
         scene.frame_end = 5
         cube = scene.objects["Cube"]
         cube.keyframe_insert(data_path="location", frame=1)
         cube.location.x = 1
         cube.keyframe_insert(data_path="location", frame=5)
-        scene.render.filepath = "//renders/shot"
+        scene.render.filepath = "//renders/shot_####"
         bpy.ops.wm.save_as_mainfile(filepath=str(source))
+        expected_frame = Path(scene.render.frame_path(frame=1)).resolve()
         initial = hashlib.sha256(source.read_bytes()).hexdigest()
         active = consent.begin_run("local", [])
         plans = [parse_edit_plan(dict(schema_version=1, actions=[
@@ -51,7 +53,8 @@ def check():
             assert scene.camera.data.lens == 50
             assert bpy.data.filepath == str(source)
             assert preview.digest_file(source) == initial
-            destination = root / "approved.blend"
+            destination = root / "Reviewed {literal} copies" / "approved.blend"
+            destination.parent.mkdir()
             digest = run.variations[1]["plan_digest"]
             fake = consent.SaveGrant(run.run_id, digest, str(destination))
             try:
@@ -66,7 +69,18 @@ def check():
             bpy.ops.wm.open_mainfile(filepath=str(destination), use_scripts=False)
             assert bpy.context.scene.camera.data.lens == 35
             assert bpy.context.scene.render.resolution_x == 1920
-            assert Path(bpy.path.abspath(bpy.context.scene.render.filepath)).resolve() == (root / "renders" / "shot").resolve(), bpy.context.scene.render.filepath
+            repaired = bpy.context.scene
+            assert Path(repaired.render.frame_path(frame=1)).resolve() == expected_frame
+            assert not expected_frame.exists()
+            repaired.render.engine = "CYCLES"
+            repaired.cycles.device = "CPU"
+            repaired.cycles.samples = 1
+            repaired.render.resolution_percentage = 5
+            repaired.frame_start = repaired.frame_end = 1
+            assert bpy.ops.render.render(animation=True) == {"FINISHED"}
+            assert expected_frame.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+            assert not list(destination.parent.rglob("*.png"))
+            print("Reopened approved file rendered the original frame target inside Source {literal} shots")
             assert preview.digest_file(source) == initial
             print("3 copies, 9 PNGs, frames 1/3/5, matched hashes, approved lens 35; source preserved")
         finally:
