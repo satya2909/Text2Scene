@@ -31,13 +31,20 @@ def _animated_ids(scene):
 
 
 def _animation(owner, source, action, channels, keyframes, mapping):
+    frames = sorted({round(frame) for frame in keyframes})
+    coverage = "keyframes" if frames else "static"
+    if mapping == "unknown" or (source == "nla" and not frames):
+        coverage = "unknown"
+    if any(curve.sampled_points for curve in channels if not curve.mute):
+        coverage = "unknown"
     return {
         "owner": owner.name_full,
         "owner_type": owner.bl_rna.identifier,
         "source": source,
         "action": action.name_full if action is not None else None,
         "data_paths": sorted({curve.data_path for curve in channels}),
-        "keyframes": sorted({round(frame) for frame in keyframes}),
+        "keyframes": frames,
+        "keyframe_coverage": coverage,
         "mapping": mapping,
     }
 
@@ -56,7 +63,6 @@ def _nla_animation(owner, track, strip):
         and action is not None
         and not strip.use_animated_time
         and strip.repeat == 1
-        and not any(curve.sampled_points for curve in channels)
     ):
         mapping = "scene_frames"
         start, end = strip.action_frame_start, strip.action_frame_end
@@ -85,7 +91,7 @@ def _animations(scene):
         if data.action is not None:
             action = data.action
             channels = list(_action_channels(action, data.action_slot))
-            if data.use_tweak_mode or any(curve.sampled_points for curve in channels):
+            if data.use_tweak_mode:
                 result.append(_animation(owner, "action", action, channels, [], "unknown"))
             else:
                 result.append(_animation(owner, "action", action, channels, _keyframes(channels), "scene_frames"))
@@ -152,7 +158,7 @@ def capture_inventory(scene: bpy.types.Scene) -> dict:
     animations = _animations(scene)
     keyframes = sorted({frame for animation in animations for frame in animation["keyframes"]})
     coverage = "keyframes" if keyframes else "static"
-    if any(animation["mapping"] == "unknown" for animation in animations):
+    if any(animation["keyframe_coverage"] == "unknown" for animation in animations):
         coverage = "unknown"
     missing, unresolved = _external_dependencies()
     return {

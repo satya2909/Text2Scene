@@ -136,13 +136,53 @@ def check_nla_keyframes():
     assert muted["keyframe_coverage"] == "static"
     assert (scene.frame_current, scene.frame_subframe) == (35, 0.25)
 
+    strip.mute = False
+    strip.use_animated_time = False
+    strip.action_frame_start = 5
+    strip.action_frame_end = 10
+    scene.frame_set(1)
+    first_x = cube.location.x
+    scene.frame_set(5)
+    assert cube.location.x != first_x
+
+    cropped = capture_inventory(scene)
+    assert cropped["keyframes"] == []
+    assert cropped["keyframe_coverage"] == "unknown"
+    assert cropped["animations"][0]["mapping"] == "scene_frames"
+    assert scene.frame_current == 5
+
+
+def check_sampled_curve_keeps_sibling_keys():
+    import bpy
+    from bpy_extras.anim_utils import action_get_channelbag_for_slot
+
+    from scenecheck.inventory import capture_inventory
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    cube = scene.objects["Cube"]
+    for frame, value in [(1, 0), (20, 2)]:
+        cube.location = (value, value, value)
+        cube.keyframe_insert(data_path="location", frame=frame)
+
+    data = cube.animation_data
+    channels = action_get_channelbag_for_slot(data.action, data.action_slot).fcurves
+    x_curve = channels.find("location", index=0)
+    x_curve.convert_to_samples(1, 20)
+    assert x_curve.sampled_points and not x_curve.keyframe_points
+
+    inventory = capture_inventory(scene)
+    assert inventory["keyframes"] == [1, 20]
+    assert inventory["keyframe_coverage"] == "unknown"
+    assert inventory["animations"][0]["keyframes"] == [1, 20]
+
 
 if __name__ == "__main__":
     import traceback
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     failed = False
-    for check in (check_inventory, check_nla_keyframes):
+    for check in (check_inventory, check_nla_keyframes, check_sampled_curve_keeps_sibling_keys):
         try:
             check()
         except Exception:
