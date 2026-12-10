@@ -5,27 +5,134 @@ from pathlib import Path
 import sys
 
 
+def _apply(scene, *actions):
+    from scenecheck.edit_actions import apply_edit_plan
+    from scenecheck.edit_plan import parse_edit_plan
+
+    return apply_edit_plan(scene, parse_edit_plan({"schema_version": 1, "actions": list(actions)}))
+
+
+def _action(kind, target, property_name, value, **extra):
+    return {"type": kind, "target": target, "property": property_name, "value": value, **extra}
+
+
+def _reject(scene, *actions):
+    try:
+        _apply(scene, *actions)
+    except ValueError:
+        return
+    raise AssertionError(f"Accepted unsupported plan: {actions}")
+
+
+def check_animated_properties():
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    camera = scene.objects["Camera"]
+    light = scene.objects["Light"]
+    cube = scene.objects["Cube"]
+
+    cube.location.x = 1
+    assert cube.keyframe_insert(data_path="location", index=0, frame=1)
+    camera.data.lens = 35
+    assert camera.data.keyframe_insert(data_path="lens", frame=1)
+    assert camera.keyframe_insert(data_path="rotation_euler", index=1, frame=1)
+    scene["fixture_light_energy"] = 250.0
+    driver = light.data.driver_add("energy").driver
+    driver.type = "SUM"
+    variable = driver.variables.new()
+    variable.targets[0].id_type = "SCENE"
+    variable.targets[0].id = scene
+    variable.targets[0].data_path = '["fixture_light_energy"]'
+
+    light.location.z = 3
+    assert light.keyframe_insert(data_path="location", index=2, frame=1)
+    assert light.keyframe_insert(data_path="location", index=2, frame=10)
+    animation = light.animation_data
+    action, slot = animation.action, animation.action_slot
+    track = animation.nla_tracks.new()
+    strip = track.strips.new("Fixture NLA", 1, action)
+    strip.action_slot = slot
+    animation.action = None
+
+    material = bpy.data.materials.new("Animated Material")
+    cube.data.materials.clear()
+    cube.data.materials.append(material)
+    principled = next(node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
+    roughness = principled.inputs["Roughness"]
+    roughness.default_value = 0.25
+    assert roughness.keyframe_insert(data_path="default_value", frame=1)
+    animation = material.node_tree.animation_data
+    channelbag = animation.action.layers[0].strips[0].channelbag(animation.action_slot)
+    channelbag.fcurves[0].data_path = 'nodes["Principled BSDF"].inputs["Roughness"].default_value'
+    roughness.default_value = 0.5
+    scene.frame_set(1)
+    assert roughness.default_value == 0.25
+
+    for action in (
+        _action("object", "Cube", "location", [8, 0, 0]),
+        _action("camera", "Camera", "lens", 80),
+        _action("camera", "Camera", "target", "Cube"),
+        _action("light", "Light", "energy", 400),
+        _action("light", "Light", "location", [1, 1, 1]),
+        _action("material", "Cube", "roughness", 0.75),
+    ):
+        _reject(scene, action)
+    _apply(
+        scene,
+        _action("object", "Cube", "hide_render", True),
+        _action("light", "Light", "color", [0.5, 0.25, 1]),
+        _action("material", "Cube", "base_color", [0.25, 0.5, 1, 1]),
+    )
+    for frame in (1, 2):
+        scene.frame_set(frame)
+        assert cube.location.x == 1 and cube.hide_render
+        assert camera.data.lens == 35
+        assert light.data.energy == 250 and light.location.z == 3
+        assert tuple(light.data.color) == (0.5, 0.25, 1)
+        assert roughness.default_value == 0.25
+        assert tuple(principled.inputs["Base Color"].default_value) == (0.25, 0.5, 1, 1)
+
+
+def check_dependent_aim():
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    camera = scene.objects["Camera"]
+    cube = scene.objects["Cube"]
+    cube.parent = camera
+    cube.location = (2, 0, 0)
+    bpy.context.view_layer.update()
+    original_camera = camera.matrix_world.copy()
+    original_target = cube.matrix_world.copy()
+    original_lens = camera.data.lens
+    _reject(
+        scene,
+        _action("camera", "Camera", "lens", 65),
+        _action("camera", "Camera", "location", [0, -1, 0]),
+        _action("camera", "Camera", "target", "Cube"),
+    )
+    assert camera.data.lens == original_lens
+    assert camera.matrix_world == original_camera
+    assert cube.matrix_world == original_target
+
+
 def run():
     import bpy
     from mathutils import Vector
 
-    from scenecheck.edit_actions import apply_edit_plan
-    from scenecheck.edit_plan import parse_edit_plan
+    scene = bpy.context.scene
 
-    def action(kind, target, property_name, value, **extra):
-        return {"type": kind, "target": target, "property": property_name, "value": value, **extra}
+    action = _action
 
     def apply(*actions):
-        return apply_edit_plan(scene, parse_edit_plan({"schema_version": 1, "actions": list(actions)}))
+        return _apply(scene, *actions)
 
     def reject(*actions):
-        try:
-            apply(*actions)
-        except ValueError:
-            return
-        raise AssertionError(f"Accepted unsupported plan: {actions}")
+        _reject(scene, *actions)
 
-    scene = bpy.context.scene
     camera = scene.objects["Camera"]
     light = scene.objects["Light"]
     cube = scene.objects["Cube"]
@@ -69,6 +176,7 @@ def run():
     )
     assert camera.data.lens == 55
     assert tuple(camera.location) == (0, -6, 2)
+    assert tuple(camera.matrix_world.translation) == (0, -6, 2)
     reject(action("object", "Cube", "vertices", [0, 0, 0]))
     reject(action("camera", "Cube", "lens", 60))
     reject(action("camera", "Camera", "target", "Camera"))
@@ -118,9 +226,11 @@ def run():
     assert result.changes[0].new_value == (4, 13)
     apply(action("keyframe_shift", "Cube", "frames", -3))
     assert [tuple(point.co) for point in curve.keyframe_points] == [(1, 0), (10, 5)]
-    print("Typed Blender repair checks passed")
 
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     run()
+    check_animated_properties()
+    check_dependent_aim()
+    print("Typed Blender repair checks passed")

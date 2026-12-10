@@ -38,6 +38,7 @@ class _Mutation:
     write: Callable[[EditValue], None]
     desired: Callable[[EditValue], EditValue]
     report_value: Callable[[EditValue], EditValue] = lambda value: value
+    verify: Callable[[], None] | None = None
 
 
 _OBJECT_TYPES = {
@@ -85,14 +86,51 @@ def _read_attribute(owner, name):
     return tuple(value)
 
 
-def _property_mutation(owner, name, value, *, attribute=None, desired=None):
+def _animation_curves(animation):
+    yield from animation.drivers
+    if animation.action is not None:
+        yield from _action_channels(animation.action, animation.action_slot)
+    if animation.use_nla:
+        strips = [strip for track in animation.nla_tracks for strip in track.strips]
+        while strips:
+            strip = strips.pop()
+            if strip.action is not None:
+                yield from _action_channels(strip.action, strip.action_slot)
+            strips.extend(strip.strips)
+
+
+def _require_static(owner, attribute):
+    # Shader socket animation belongs to the node tree, even though the write
+    # addresses a socket. path_from_id resolves the full RNA channel in both cases.
+    block = owner.id_data
+    animation = block.animation_data
+    if animation is None:
+        return
+    canonical_path = owner.path_from_id(attribute)
+    for curve in _animation_curves(animation):
+        if curve.data_path == canonical_path:
+            raise ValueError(f"{attribute} is controlled by animation or a driver")
+        # Blender accepts a socket indexed by its name as well as by its number.
+        prefix, _, property_name = curve.data_path.rpartition(".")
+        if property_name == attribute and prefix and owner != block:
+            try:
+                animated_owner = block.path_resolve(prefix)
+            except ValueError:
+                continue
+            if animated_owner == owner:
+                raise ValueError(f"{attribute} is controlled by animation or a driver")
+
+
+def _property_mutation(owner, name, value, *, attribute=None, desired=None, verify=None):
     attribute = attribute or name
     if owner.is_property_readonly(attribute):
         raise ValueError(f"{name} is read-only")
+    _require_static(owner, attribute)
     return _Mutation(
         name, lambda: _read_attribute(owner, attribute),
         lambda new_value: setattr(owner, attribute, new_value),
         desired or (lambda _old: value),
+        verify=verify,
     )
 
 
@@ -109,15 +147,34 @@ def _aim_camera(scene, camera, action):
         or camera.delta_scale.z <= 0
     ):
         raise ValueError("Camera aim requires an unparented Euler camera with a direct rotation")
+    _require_static(camera, "delta_rotation_euler")
+    layer = next(
+        (layer for layer in scene.view_layers if camera.name in layer.objects and target.name in layer.objects),
+        None,
+    )
+    if layer is None:
+        raise ValueError("Camera and aim target need a shared view layer")
 
-    def rotation(_old):
-        scene.view_layers[0].update()
-        direction = target.matrix_world.translation - camera.matrix_world.translation
+    def evaluated_direction():
+        layer.update()
+        camera_matrix = camera.evaluated_get(layer.depsgraph).matrix_world.copy()
+        target_position = target.evaluated_get(layer.depsgraph).matrix_world.translation
+        direction = target_position - camera_matrix.translation
         if not all(isfinite(component) for component in direction) or direction.length_squared <= 1e-12:
             raise ValueError("Camera and aim target need distinct finite positions")
+        return camera_matrix, direction.normalized()
+
+    def rotation(_old):
+        _, direction = evaluated_direction()
         return tuple(direction.to_track_quat("-Z", "Y").to_euler(camera.rotation_mode))
 
-    return _property_mutation(camera, "rotation_euler", None, desired=rotation)
+    def verify():
+        matrix, direction = evaluated_direction()
+        forward = -matrix.to_3x3().col[2].normalized()
+        if not forward.dot(direction) >= 0.99999:
+            raise ValueError("Evaluated camera does not point at the aim target")
+
+    return _property_mutation(camera, "rotation_euler", None, desired=rotation, verify=verify)
 
 
 def _material_mutation(scene, obj, action):
@@ -246,6 +303,8 @@ def apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan) -> EditResult:
             new = mutation.desired(old)
             history.append((mutation, old))
             mutation.write(new)
+            if mutation.verify is not None:
+                mutation.verify()
             changes.append(EditChange(
                 action.type, action.target, mutation.property, mutation.report_value(old),
                 mutation.report_value(mutation.read()), action.material_slot,
@@ -257,6 +316,13 @@ def apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan) -> EditResult:
                     previous.write(old_value)
                 except Exception as rollback_error:
                     rollback_errors.append(f"{previous.property}: {rollback_error}")
+            if history:
+                for layer in scene.view_layers:
+                    if layer.depsgraph is not None:
+                        try:
+                            layer.update()
+                        except Exception as rollback_error:
+                            rollback_errors.append(f"view layer {layer.name}: {rollback_error}")
             message = f"Action {index} on {action.target!r}: {error}"
             if rollback_errors:
                 raise RuntimeError(f"{message}. Rollback failed: {'; '.join(rollback_errors)}") from error
