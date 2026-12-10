@@ -61,7 +61,7 @@ def _unknown_sequence(finding_id, message, evidence):
     )]
 
 
-def _inspect_artifacts(scene, output_directory, start, end):
+def _inspect_artifacts(scene, output_directory, start, end, source_file=None):
     if output_directory is None:
         return {"status": "skipped", "reason": "no_output_root"}, []
 
@@ -87,11 +87,20 @@ def _inspect_artifacts(scene, output_directory, start, end):
             ) + videos
 
     # Blender resolves saved-file-relative paths. Unsaved relative paths use the supplied root.
-    paths = (
-        (frame, root / Path(render.frame_path(frame=frame, view=view)))
-        for frame in range(start, end + 1, scene.frame_step)
-        for view in views
-    )
+    def resolve(frame, view):
+        path = Path(render.frame_path(frame=frame, view=view))
+        if source_file is not None and render.filepath.startswith("//"):
+            # Blender expands template tokens before resolving its own file-relative prefix.
+            # Rebase that prefix from the audit snapshot to the original Blender context.
+            import bpy
+            import os
+            parent = Path(bpy.data.filepath).parent
+            base = Path(source_file).parent if source_file else root
+            return (base / os.path.relpath(path, parent)).resolve()
+        return root / path
+
+    paths = ((frame, resolve(frame, view))
+             for frame in range(start, end + 1, scene.frame_step) for view in views)
     try:
         sequence = audit_png_frames(paths, pattern=render.filepath, start=start, end=end, step=scene.frame_step)
     except RuntimeError as error:
@@ -104,9 +113,12 @@ def _inspect_artifacts(scene, output_directory, start, end):
 
 def run_audit(
     scene: "bpy.types.Scene", subject_names: list[str], frame_limit: int, output_directory: Path | None,
+    *, source_file=None, on_phase=None,
 ) -> AuditReport:
     """Audit read-only, optionally checking the declared PNGs and the output root for MP4s."""
-    inventory = capture_inventory(scene)
+    if on_phase:
+        on_phase("inventory")
+    inventory = capture_inventory(scene, source_file=source_file)
     subjects = sorted(set(subject_names))
     start, end = inventory["frame_range"]
     keyframes = set(inventory["keyframes"])
@@ -142,8 +154,12 @@ def run_audit(
             message="Some external references could not be verified.", suggested_action="Check these references in Blender.",
         ))
 
+    if on_phase:
+        on_phase("framing")
     findings.extend(_subject_findings(scene, subjects, frames))
-    inventory["artifact_check"], artifact_findings = _inspect_artifacts(scene, output_directory, start, end)
+    if on_phase:
+        on_phase("artifacts")
+    inventory["artifact_check"], artifact_findings = _inspect_artifacts(scene, output_directory, start, end, source_file)
     findings.extend(artifact_findings)
     return AuditReport(
         run_id=new_run_id(), source_path=inventory["source_path"], source_revision=inventory["source_revision"],

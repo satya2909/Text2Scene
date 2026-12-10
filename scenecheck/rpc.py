@@ -13,7 +13,8 @@ from socketserver import StreamRequestHandler, TCPServer, ThreadingMixIn
 import threading
 
 from .contracts import SCHEMA_VERSION, report_to_json
-from . import consent
+from . import audit_job, consent, preview
+from .edit_plan import parse_edit_plan
 
 
 MAX_REQUEST = 64 * 1024
@@ -102,9 +103,10 @@ class BridgeHandle:
         self._grant = None
         self._audit_allowed = False
         self._report = None
+        self._audit_reply = None
 
     def allow_next_audit(self):
-        """Grant one audit of the current scene and subsequent access to that report."""
+        """Grant one hosted analysis run for the current scene."""
         return self.begin_run("hosted", [])
 
     def begin_run(self, mode, allowed_media):
@@ -118,7 +120,25 @@ class BridgeHandle:
     def current_grant(self, scene_uid):
         return self._grant if scene_uid == self._scene_uid else None
 
+    def share_preview(self, run_id, index):
+        """Only called after the user reviews the listed images in Blender."""
+        import bpy
+        run = preview.current()
+        grant = self.current_grant(bpy.context.scene.session_uid)
+        if (run is None or run.run_id != run_id or run.status != "complete"
+                or type(index) is not int or not 0 <= index < len(run.variations)):
+            raise ValueError("Reviewed preview expired")
+        with self.queue_lock:
+            self._grant = consent.share_reviewed_frames(grant, run.variations[index]["images"])
+            self._grant_generation += 1
+        return self._grant
+
     def revoke(self, *_):
+        if self._audit_reply is not None:
+            self._audit_reply.set_result(_error("consent_required"))
+            self._audit_reply = None
+        audit_job.discard()
+        preview.discard()
         consent.end_run()
         self._replace_grant(None, None)
 
@@ -140,7 +160,8 @@ class BridgeHandle:
         if type(version) is not int or version != SCHEMA_VERSION:
             return _error("unsupported_schema")
         operation = request.get("operation")
-        if operation not in ("get_status", "audit_scene", "get_report", "get_media"):
+        if operation not in ("get_status", "audit_scene", "get_report", "get_media",
+                              "preview_variations", "get_progress", "cancel_operation"):
             return _error("unknown_operation")
         args = request.get("arguments")
         if not isinstance(args, dict):
@@ -164,6 +185,18 @@ class BridgeHandle:
             raise RuntimeError("Blender dispatch requires the main thread")
         if self.closed.is_set():
             return None
+        if self._audit_reply is not None:
+            audit_job.poll()
+            job = audit_job.current()
+            if job is None or job.status != "running":
+                if job and job.status == "complete" and consent.authorize_report(self._grant, job.report):
+                    self._report = job.report
+                    response = {**_result(json.loads(report_to_json(job.report))),
+                                "allowed_media": self._grant.allowed_media}
+                else:
+                    response = _error("audit_" + job.status if job else "consent_required")
+                self._audit_reply.set_result(response)
+                self._audit_reply = None
         try:
             operation, args, generation, future = self.pending.get_nowait()
         except Empty:
@@ -176,18 +209,53 @@ class BridgeHandle:
                     response = self._dispatch(operation, args)
             except Exception:
                 response = _error("blender_operation_failed")
-            future.set_result(response)
+            if isinstance(response, audit_job.AuditJob):
+                self._audit_reply = future
+            else:
+                future.set_result(response)
         return .01
 
     def _dispatch(self, operation, args):
         import bpy
-        from .audit import run_audit
 
         if operation == "get_status":
             return _result({"ready": True}) if not args else _error("invalid_arguments")
         grant = self.current_grant(bpy.context.scene.session_uid)
         if grant is None or grant.mode != "hosted":
             return _error("consent_required")
+        if operation in ("preview_variations", "get_progress", "cancel_operation"):
+            if args.get("run_id") != grant.run_id and not (operation in ("get_progress", "cancel_operation")
+                    and args.get("run_id") == "" and audit_job.current() is not None):
+                return _error("consent_required")
+            if operation == "preview_variations":
+                if audit_job.current() and audit_job.current().status == "running":
+                    return _error("audit_running")
+                if (set(args) != {"run_id", "plans", "frames"} or type(args["plans"]) is not list
+                        or not 1 <= len(args["plans"]) <= 2 or type(args["frames"]) is not list):
+                    return _error("invalid_arguments")
+                try:
+                    plans = [parse_edit_plan(plan) for plan in args["plans"]]
+                    run = preview.preview_variations(plans, args["frames"], preview.PreviewBudget())
+                except ValueError:
+                    return _error("invalid_or_unavailable_preview")
+                return _result(preview.progress(run))
+            if set(args) != {"run_id"}:
+                return _error("invalid_arguments")
+            job = audit_job.current()
+            if job and (job.status == "running" or preview.current() is None):
+                if operation == "cancel_operation":
+                    if job.status != "running":
+                        return _error("no_running_operation")
+                    audit_job.cancel(job.run_id)
+                return _result(audit_job.progress(job))
+            run = preview.current()
+            if run is None:
+                return _error("no_operation")
+            if operation == "cancel_operation":
+                if run.status != "running":
+                    return _error("no_running_operation")
+                preview.cancel(run.run_id)
+            return _result({**preview.progress(run), "allowed_media": grant.allowed_media})
         if operation == "get_media":
             if set(args) != {"run_id", "name"} or not all(isinstance(v, str) for v in args.values()):
                 return _error("invalid_arguments")
@@ -211,11 +279,7 @@ class BridgeHandle:
                 or type(limit) is not int or not 1 <= limit <= 16):
             return _error("invalid_arguments")
         self._audit_allowed = False
-        report = run_audit(bpy.context.scene, names, limit, None)
-        self._report = replace(report, run_id=grant.run_id)
-        if not consent.authorize_report(grant, self._report):
-            return _error("consent_required")
-        return {**_result(json.loads(report_to_json(self._report))), "allowed_media": grant.allowed_media}
+        return audit_job.start(bpy.context.scene, names, limit, None, grant)
 
 
 def start_bridge(host: str = "127.0.0.1", port: int = 0) -> BridgeHandle:

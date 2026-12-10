@@ -117,7 +117,8 @@ async def check_companion(port, token):
     async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as session:
         await session.initialize()
         assert {tool.name for tool in (await session.list_tools()).tools} == {
-            "get_status", "audit_scene", "get_report", "get_media",
+            "get_status", "audit_scene", "get_report", "get_media", "preview_variations",
+            "get_progress", "cancel_operation",
         }
         response = await session.call_tool("get_status", {})
         assert json.loads(response.content[0].text)["result"]["ready"]
@@ -143,7 +144,11 @@ def check_queued_grant():
             assert waiting.result().get("error") == "consent_required", "Queued audit consumed replacement grant"
             fresh = executor.submit(handle.submit, request)
             wait_queued(handle)
-            handle.dispatch_pending()
+            deadline = time.monotonic() + 20
+            while not fresh.done():
+                handle.dispatch_pending()
+                assert time.monotonic() < deadline
+                time.sleep(.02)
             assert "result" in fresh.result()
     finally:
         stop_bridge(handle)

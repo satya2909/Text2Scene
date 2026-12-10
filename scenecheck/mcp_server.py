@@ -65,6 +65,24 @@ def get_media(run_id: str, name: str) -> dict:
     return _call("get_media", {"run_id": run_id, "name": name})
 
 
+@server.tool()
+def preview_variations(run_id: str, plans: list[dict], frames: list[int]) -> dict:
+    """Start one or two typed variations plus the original. Empty frames selects three samples."""
+    return _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames})
+
+
+@server.tool()
+def get_progress(run_id: str) -> dict:
+    """Read status, approved media names and progress. An empty run ID polls the active hosted audit."""
+    return _call("get_progress", {"run_id": run_id})
+
+
+@server.tool()
+def cancel_operation(run_id: str) -> dict:
+    """Cancel the authorized operation. An empty run ID selects the active hosted audit."""
+    return _call("cancel_operation", {"run_id": run_id})
+
+
 def main():
     server.run(transport="stdio")
 

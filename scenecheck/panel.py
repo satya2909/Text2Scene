@@ -1,7 +1,9 @@
 """Local SceneCheck audit controls for the 3D View sidebar."""
 
 from pathlib import Path
-from dataclasses import replace
+import json
+import time
+import bpy.utils.previews
 from textwrap import wrap
 
 import bpy
@@ -9,18 +11,24 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from .audit import run_audit
+from . import audit_job, preview
+from .edit_plan import parse_edit_plan
 from . import consent, get_bridge, get_bridge_error
 from .contracts import report_to_json
 
 
 _latest = None
+_icons = None
+_icon_run = None
 _GEOMETRY_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES", "POINTCLOUD", "VOLUME", "GREASEPENCIL"}
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 _FINDINGS_LIMIT = 12
 
 
 def _current_report(context):
+    job = audit_job.current()
+    if job and job.status == "complete" and consent.current_run().mode == "local":
+        return job.report
     if _latest and context.scene and _latest[0] == context.scene.session_uid:
         return _latest[1]
     return None
@@ -30,6 +38,8 @@ def _current_report(context):
 def _clear_report(_unused=None):
     global _latest
     _latest = None
+    audit_job.discard()
+    preview.discard()
     consent.end_run()
 
 
@@ -83,19 +93,19 @@ class SCENECHECK_OT_audit(bpy.types.Operator):
                 return {"CANCELLED"}
 
         output_root = Path(bpy.path.abspath(self.output_directory)) if self.output_directory else None
-        if context.window:
-            context.window.cursor_set("WAIT")
         try:
-            report = run_audit(context.scene, subjects, self.frame_limit, output_root)
+            job = audit_job.start(context.scene, subjects, self.frame_limit, output_root, grant)
+            # Background callers have no UI event loop.
+            if bpy.app.background:
+                while job.status == "running":
+                    audit_job.poll()
+                    time.sleep(.02)
+                if job.status != "complete":
+                    raise ValueError(job.error)
+                _latest = (context.scene.session_uid, job.report)
         except (OSError, RuntimeError, ValueError) as error:
             self.report({"ERROR"}, f"SceneCheck audit failed: {error}")
             return {"CANCELLED"}
-        finally:
-            if context.window:
-                context.window.cursor_set("DEFAULT")
-
-        _latest = (context.scene.session_uid, replace(report, run_id=grant.run_id))
-        self.report({"INFO"}, f"SceneCheck audited {len(report.sampled_frames)} sampled frames.")
         return {"FINISHED"}
 
 
@@ -119,6 +129,8 @@ class SCENECHECK_OT_hosted_run(bpy.types.Operator):
         layout.label(text="Your connected assistant can send this audit to its hosted provider.")
         layout.label(text="Includes scene and object names, camera, materials, animation,")
         layout.label(text="file paths, render settings, sampled frames and findings.")
+        layout.label(text="Allows one preview set: original + two edits, up to 9 frames at 480 px.")
+        layout.label(text="Preview limits: 4 samples, 180 seconds, 1 GiB. Frames are reviewed locally.")
         layout.prop(self, "media_path")
         if self.media_path:
             layout.label(text="Also shares the contents of this file (8 MiB maximum):")
@@ -149,6 +161,171 @@ class SCENECHECK_OT_end_run(bpy.types.Operator):
         else:
             consent.end_run()
         return {"FINISHED"}
+
+
+class SCENECHECK_OT_local_preview(bpy.types.Operator):
+    """Compare two camera lenses on temporary copies at three representative frames"""
+
+    bl_idname = "scenecheck.local_preview"
+    bl_label = "Preview Camera Lenses Locally"
+
+    max_edge: IntProperty(name="Maximum image edge (px)", default=480, min=16, max=960)
+    samples: IntProperty(name="Cycles samples", default=4, min=1, max=32)
+    timeout_seconds: IntProperty(name="Total time limit (seconds)", default=180, min=1, max=600)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def draw(self, context):
+        self.layout.label(text="Original + two lens variations, up to three frames each")
+        self.layout.label(text="Temporary storage limit: 1 GiB")
+        for name in ("max_edge", "samples", "timeout_seconds"):
+            self.layout.prop(self, name)
+
+    def execute(self, context):
+        camera = context.scene.camera
+        if camera is None or camera.type != "CAMERA" or camera.data.type != "PERSP":
+            self.report({"ERROR"}, "Choose an active perspective camera.")
+            return {"CANCELLED"}
+        try:
+            plans = [parse_edit_plan({"schema_version": 1, "actions": [
+                {"type": "camera", "target": camera.name_full, "property": "lens",
+                 "value": max(1, min(250, camera.data.lens * factor))}]}) for factor in (.75, 1.3)]
+            if bridge := get_bridge():
+                bridge.begin_run("local", [])
+            else:
+                consent.begin_run("local", [])
+            budget = preview.PreviewBudget(max_edge=self.max_edge, samples=self.samples,
+                                           timeout_seconds=self.timeout_seconds)
+            preview.preview_variations(plans, [], budget)
+        except (ValueError, RuntimeError, OSError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_cancel(bpy.types.Operator):
+    bl_idname = "scenecheck.cancel_operation"
+    bl_label = "Cancel Operation"
+
+    def execute(self, context):
+        if (job := audit_job.current()) and job.status == "running":
+            audit_job.cancel(job.run_id)
+        elif run := preview.current():
+            preview.cancel(run.run_id)
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_save_copy(bpy.types.Operator):
+    bl_idname = "scenecheck.save_copy"
+    bl_label = "Approve and Save Reviewed Copy"
+
+    index: IntProperty(min=1, max=2)
+    run_id: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    digest: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    destination: StringProperty(name="New .blend file", subtype="FILE_PATH", options={"SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=600)
+
+    def draw(self, context):
+        run = preview.current()
+        if run and run.run_id == self.run_id and self.index < len(run.plans):
+            self.layout.label(text=f"Variation {self.index} - exact edit plan")
+            for action in run.plans[self.index]["actions"]:
+                for line in wrap(json.dumps(action, ensure_ascii=False), width=75):
+                    self.layout.label(text=line)
+            self.layout.prop(self, "destination")
+
+    def execute(self, context):
+        run = preview.current()
+        if (not run or run.run_id != self.run_id or run.status != "complete"
+                or self.index >= len(run.variations) or run.variations[self.index]["plan_digest"] != self.digest):
+            self.report({"ERROR"}, "Reviewed variation expired.")
+            return {"CANCELLED"}
+        try:
+            grant = consent.approve_save(run.run_id, self.digest, bpy.path.abspath(self.destination))
+            path = preview.save_approved_copy(run.run_id, grant)
+        except (ValueError, RuntimeError, OSError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Saved {path}")
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_share_preview(bpy.types.Operator):
+    bl_idname = "scenecheck.share_preview"
+    bl_label = "Share These Frames With Hosted Assistant"
+
+    index: IntProperty(min=0, max=2)
+    run_id: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=540)
+
+    def draw(self, context):
+        run = preview.current()
+        if run and run.run_id == self.run_id and self.index < len(run.variations):
+            self.layout.label(text="Allow your hosted assistant to read these PNG files for this run:")
+            for image in run.variations[self.index]["images"]:
+                self.layout.label(text=Path(image["path"]).name)
+            self.layout.label(text="This replaces the previously shared preview set and keeps selected references.")
+
+    def execute(self, context):
+        try:
+            get_bridge().share_preview(self.run_id, self.index)
+        except (OSError, ValueError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+def _draw_jobs(layout):
+    global _icon_run
+    job = audit_job.current()
+    if job and job.status == "running":
+        layout.label(text=f"Audit: {audit_job.progress(job)['phase']}")
+        layout.operator(SCENECHECK_OT_cancel.bl_idname)
+        return
+    if job and job.status in {"failed", "cancelled"}:
+        layout.label(text=job.error)
+    run = preview.current()
+    if not run or run.status != "running":
+        layout.operator(SCENECHECK_OT_local_preview.bl_idname)
+    if not run:
+        return
+    counts = preview.progress(run)
+    layout.label(text=f"Preview {run.status}: {counts['completed_frames']}/{counts['total_frames']} frames")
+    if run.status == "running":
+        layout.operator(SCENECHECK_OT_cancel.bl_idname)
+    if run.error:
+        for line in wrap(run.error, width=36):
+            layout.label(text=line)
+    if run.status != "complete":
+        return
+    if _icon_run != run.run_id:
+        _icons.clear()
+        _icon_run = run.run_id
+    layout.label(text="Cycles camera previews - compositor and sequencer off")
+    for index, item in enumerate(run.variations):
+        layout.label(text=f"Variation {index}" if index else "Original")
+        row = layout.row(align=True)
+        for image in item["images"]:
+            path = image["path"]
+            if path not in _icons:
+                _icons.load(path, path, "IMAGE")
+            column = row.column()
+            column.template_icon(icon_value=_icons[path].icon_id, scale=3)
+            column.label(text=str(image["frame"]))
+        if get_bridge() and consent.current_run().mode == "hosted":
+            op = layout.operator(SCENECHECK_OT_share_preview.bl_idname)
+            op.index, op.run_id = index, run.run_id
+        if index:
+            for change in item["changes"]:
+                for line in wrap(f"{change['target']} {change['property']}: {change['old_value']} to {change['new_value']}", 36):
+                    layout.label(text=line)
+            op = layout.operator(SCENECHECK_OT_save_copy.bl_idname, text=f"Review and Save Variation {index}")
+            op.index, op.run_id, op.digest = index, run.run_id, item["plan_digest"]
 
 
 class SCENECHECK_OT_export_report(bpy.types.Operator, ExportHelper):
@@ -199,6 +376,7 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         layout.operator(SCENECHECK_OT_audit.bl_idname)
+        _draw_jobs(layout)
         if bridge := get_bridge():
             grant = bridge.current_grant(context.scene.session_uid)
             layout.label(text="Hosted analysis enabled" if grant and grant.mode == "hosted" else "Local only")
@@ -255,16 +433,22 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
 
 
 _CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_end_run,
+            SCENECHECK_OT_local_preview, SCENECHECK_OT_cancel, SCENECHECK_OT_save_copy, SCENECHECK_OT_share_preview,
             SCENECHECK_OT_export_report, SCENECHECK_PT_audit)
 
 
 def register():
+    global _icons
+    _icons = bpy.utils.previews.new()
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.app.handlers.load_post.append(_clear_report)
 
 
 def unregister():
+    global _icons, _icon_run
+    bpy.utils.previews.remove(_icons)
+    _icons = _icon_run = None
     bpy.app.handlers.load_post.remove(_clear_report)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

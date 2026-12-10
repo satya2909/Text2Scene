@@ -1,5 +1,6 @@
 """Exercise the Blender-side gate through the same endpoint used by the stdio tools."""
 
+from concurrent.futures import ThreadPoolExecutor
 import base64
 import json
 from pathlib import Path
@@ -15,6 +16,7 @@ if __name__ != "__main__":
 def fixture(root):
     import bpy
     import scenecheck
+    from scenecheck import preview
 
     # A shared object can also belong to a collection private to another scene.
     other = bpy.data.scenes.new("Second scene")
@@ -44,6 +46,7 @@ def fixture(root):
             bpy.ops.wm.read_factory_settings(use_empty=True)
             (root / "reload").rename(root / "loaded")
         handle.dispatch_pending()
+        preview.poll()
         time.sleep(.01)
     scenecheck.unregister()
 
@@ -75,7 +78,21 @@ def test_hosted_gate(tmp_path):
             assert request(name)["error"] == "unknown_operation"
         action("local", "audited")
         assert request("audit_scene", **audit) == denied
+        assert request("get_progress", run_id="") == denied
         assert request("get_media", run_id="guessed", name="chosen.png") == denied
+        action("hosted", "granted")
+        with ThreadPoolExecutor(1) as executor:
+            pending = executor.submit(request, "audit_scene", **audit)
+            deadline = time.monotonic() + 5
+            while True:
+                status = request("get_progress", run_id="")
+                if status.get("result", {}).get("status") == "running":
+                    break
+                assert time.monotonic() < deadline, status
+                time.sleep(.01)
+            assert request("cancel_operation", run_id=status["result"]["run_id"])["result"]["status"] == "cancelled"
+            assert pending.result()["error"] == "audit_cancelled"
+        (tmp_path / "granted").unlink()
         action("hosted", "granted")
         (tmp_path / "chosen.png").write_bytes(b"replacement data")
         response = request("audit_scene", **audit)
@@ -88,6 +105,14 @@ def test_hosted_gate(tmp_path):
         assert base64.b64decode(request("get_media", run_id=run, name="chosen.png")["result"]["data"]) == private
         assert request("get_media", run_id=run, name="../unlisted.png") == denied
         assert request("get_media", run_id="other", name="chosen.png") == denied
+        plan = {"schema_version": 1, "actions": [
+            {"type": "camera", "target": "Camera", "property": "lens", "value": 40}]}
+        assert request("preview_variations", run_id="expired", plans=[plan], frames=[1]) == denied
+        started = request("preview_variations", run_id=run, plans=[plan], frames=[1])
+        assert started["result"]["status"] == "running"
+        assert request("get_progress", run_id=run)["result"]["total_frames"] == 2
+        assert request("get_media", run_id=run, name="v0-1.png") == denied
+        assert request("cancel_operation", run_id=run)["result"]["status"] == "cancelled"
         (tmp_path / "audited").unlink()
         action("local", "audited")
         assert request("get_media", run_id=run, name="chosen.png") == denied

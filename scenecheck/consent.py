@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import hashlib
 import re
 from typing import Literal
 
@@ -32,6 +33,7 @@ class SaveGrant:
 
 _active: RunGrant | None = None
 _save: SaveGrant | None = None
+_preview_names: set[str] = set()
 _media: dict[str, tuple[str, bytes]] = {}
 
 
@@ -39,6 +41,7 @@ def end_run() -> None:
     global _active, _save
     _active = _save = None
     _media.clear()
+    _preview_names.clear()
 
 
 def begin_run(mode: MediaMode, allowed_media: list[str]) -> RunGrant:
@@ -96,3 +99,38 @@ def authorize_save(grant: SaveGrant, run_id: str, plan_digest: str, destination:
     return (grant is _save and grant is not None and _active is not None
             and grant.run_id == run_id == _active.run_id and grant.plan_digest == plan_digest
             and Path(destination).is_absolute() and str(Path(destination).resolve()) == grant.destination)
+
+def current_run() -> RunGrant | None:
+    """Return the active Blender-side consent, including offline local runs."""
+    return _active
+
+
+def share_reviewed_frames(grant: RunGrant, images: list[dict]) -> RunGrant:
+    """Blender-only review of a single preview set. Keep the initial reference selection."""
+    global _active
+    if grant is None or grant is not _active or grant.mode != "hosted":
+        raise ValueError("Start hosted analysis in Blender to share reviewed frames")
+    if not 1 <= len(images) <= 3:
+        raise ValueError("Choose one reviewed set of up to three frames")
+    media = {name: value for name, value in _media.items() if name not in _preview_names}
+    names = set()
+    total = sum(len(data) for _, data in media.values())
+    for image in images:
+        path = Path(image["path"])
+        if (not path.is_absolute() or path.suffix.lower() != ".png" or path.name in media
+                or len(media) >= MAX_MEDIA_FILES):
+            raise ValueError("Preview conflicts with the current media selection")
+        limit = min(MAX_MEDIA_BYTES, MAX_TOTAL_BYTES - total)
+        with path.open("rb") as source:
+            data = source.read(limit + 1)
+        if not data or len(data) > limit or hashlib.sha256(data).hexdigest() != image["sha256"]:
+            raise ValueError("Reviewed frame changed or exceeds the media limit")
+        media[path.name] = ("image/png", data)
+        total += len(data)
+        names.add(path.name)
+    _media.clear()
+    _media.update(media)
+    _preview_names.clear()
+    _preview_names.update(names)
+    _active = RunGrant(grant.run_id, grant.mode, tuple(media))
+    return _active

@@ -109,7 +109,7 @@ def _animations(scene):
     return result
 
 
-def _scene_paths(scene):
+def _scene_paths(scene, unsaved=False):
     # user_map points from each dependency to its consumers; follow the inverse
     # from the authorized scene, stopping at references to other scenes.
     dependencies = defaultdict(set)
@@ -133,13 +133,16 @@ def _scene_paths(scene):
             continue
         for path in paths:
             if path:
-                yield bpy.path.abspath(path, library=library)
+                if unsaved and library is None and path.startswith("//"):
+                    yield path[2:]
+                else:
+                    yield bpy.path.abspath(path, library=library)
 
 
-def _external_dependencies(scene):
+def _external_dependencies(scene, unsaved=False):
     missing = set()
     unresolved = set()
-    for reference in _scene_paths(scene):
+    for reference in _scene_paths(scene, unsaved):
         if not reference:
             continue
         path = Path(reference)
@@ -180,17 +183,17 @@ def _camera_info(camera):
     }
 
 
-def capture_inventory(scene: bpy.types.Scene) -> dict:
+def capture_inventory(scene: bpy.types.Scene, *, source_file=None) -> dict:
     """Capture JSON-ready facts without evaluating another frame or saving."""
     render = scene.render
-    source_path = bpy.data.filepath or None
+    source_path = (bpy.data.filepath if source_file is None else source_file) or None
     collections = {scene.collection, *scene.collection.children_recursive}
     animations = _animations(scene)
     keyframes = sorted({frame for animation in animations for frame in animation["keyframes"]})
     coverage = "keyframes" if keyframes else "static"
     if any(animation["keyframe_coverage"] == "unknown" for animation in animations):
         coverage = "unknown"
-    missing, unresolved = _external_dependencies(scene)
+    missing, unresolved = _external_dependencies(scene, source_path is None)
     return {
         "source_path": source_path,
         "source_file_revision": _source_file_revision(source_path),

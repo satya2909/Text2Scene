@@ -1,0 +1,280 @@
+"""Manage one disposable Blender preview at a time, on Blender's main-loop timer."""
+import atexit
+from dataclasses import asdict, dataclass, field
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+from . import consent
+from .artifact_audit import _inspect_frame
+from .contracts import SCHEMA_VERSION
+from .edit_plan import EditPlan, parse_edit_plan
+from .frame_selection import select_frames
+
+
+@dataclass(frozen=True)
+class PreviewBudget:
+    max_edge: int = 480
+    samples: int = 4
+    timeout_seconds: int = 180
+    max_bytes: int = 1024 * 1024 * 1024
+
+    def __post_init__(self):
+        for name, low, high in (("max_edge", 16, 960), ("samples", 1, 32),
+                                ("timeout_seconds", 1, 600), ("max_bytes", 1024, 2**31)):
+            value = getattr(self, name)
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"{name} must be an integer from {low} to {high}")
+
+
+@dataclass
+class PreviewRun:
+    run_id: str
+    root: Path
+    frames: list[int]
+    budget: PreviewBudget
+    status: str = "running"
+    error: str = ""
+    cleaned: bool = False
+    started: float = field(default_factory=time.monotonic)
+    child: subprocess.Popen | None = None
+    variations: list[dict] = field(default_factory=list)
+    plans: list[dict] = field(default_factory=list)
+    scene_uid: int = 0
+    scene_name: str = ""
+    render_paths: dict = field(default_factory=dict)
+    binary: str = ""
+    source_path: str = ""
+    source_sha256: str | None = None
+    snapshot_sha256: str = ""
+
+
+_run: PreviewRun | None = None
+
+
+def digest_file(path):
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def plan_digest(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode()).hexdigest()
+
+
+def require_new_output(path):
+    if os.path.lexists(path):
+        raise ValueError(f"Output already exists: {Path(path).name}")
+
+
+def _cleanup(run):
+    if run.child is not None:
+        if run.child.poll() is None:
+            run.child.kill()
+        run.child.wait(timeout=5)
+        run.child = None
+    if run.root.exists():
+        shutil.rmtree(run.root)
+    run.cleaned = True
+
+
+def _stop(run, status, message):
+    run.status, run.error = status, message
+    try:
+        _cleanup(run)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        run.error += f"; cleanup incomplete: {error}"
+
+
+def discard():
+    global _run
+    if _run is not None:
+        _cleanup(_run)
+        _run = None
+
+
+atexit.register(discard)
+
+
+def current():
+    import bpy
+    grant = consent.current_run()
+    if (_run and grant and grant.run_id == _run.run_id and bpy.context.scene
+            and _run.scene_uid == bpy.context.scene.session_uid):
+        return _run
+    return None
+
+
+def cancel(run_id):
+    run = current()
+    if run is None or run.run_id != run_id or run.status != "running":
+        raise ValueError("No matching running preview")
+    _stop(run, "cancelled", "Cancelled by user")
+
+
+def progress(run):
+    # Counts only. Output paths, diagnostics and image bytes stay in Blender.
+    count = len(run.variations) * len(run.frames)
+    if run.status == "running":
+        count += len(list(run.root.glob(f"v{len(run.variations)}-*.png")))
+    return {"run_id": run.run_id, "status": run.status, "completed_frames": count,
+            "total_frames": len(run.plans) * len(run.frames)}
+
+
+def _launch(run):
+    index = len(run.variations)
+    request = run.root / f"request-{index}.json"
+    data = {"schema_version": SCHEMA_VERSION, "index": index, "scene": run.scene_name, "render_paths": run.render_paths,
+            "frames": run.frames, "plan": run.plans[index], "budget": asdict(run.budget), "source_path": run.source_path}
+    request.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
+    run.child = launch_worker(run.binary, request)
+
+
+def launch_worker(binary, request):
+    worker = Path(__file__).with_name("preview_worker.py").resolve()
+    return subprocess.Popen([binary, "-b", "--factory-startup", "--disable-autoexec",
+                                  "-t", "2", "--python-exit-code", "1", "--python", str(worker),
+                                  "--", str(request)], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def poll_child(run):
+    """Check the total wall-clock and storage limits, then collect a finished worker."""
+    if run.status != "running":
+        return
+    try:
+        if time.monotonic() - run.started >= run.budget.timeout_seconds:
+            raise ValueError("Preview timeout")
+        if sum(p.stat().st_size for p in run.root.iterdir() if p.is_file()) > run.budget.max_bytes:
+            raise ValueError("Preview storage limit exceeded")
+        code = run.child.poll()
+        if code is None:
+            return
+        run.child = None
+        index = len(run.variations)
+        if code:
+            diagnostic = run.root / f"error-{index}.txt"
+            reason = diagnostic.read_text(encoding="utf-8") if diagnostic.exists() else f"worker exit {code}"
+            raise ValueError(reason)
+        receipt = json.loads((run.root / f"result-{index}.json").read_text(encoding="utf-8"))
+        if receipt["frames"] != run.frames or receipt["plan_digest"] != plan_digest(run.plans[index]):
+            raise ValueError("Worker returned mismatched preview evidence")
+        if index == 0:
+            run.snapshot_sha256 = receipt["snapshot_sha256"]
+            run.source_sha256 = receipt["source_sha256"]
+        images = []
+        for frame in run.frames:
+            path = run.root / f"v{index}-{frame}.png"
+            if issue := _inspect_frame(path):
+                raise ValueError(f"Worker returned an invalid PNG: {issue}")
+            images.append({"frame": frame, "path": str(path), "sha256": digest_file(path)})
+        blend = run.root / f"v{index}.blend"
+        run.variations.append({**receipt, "blend": str(blend), "blend_sha256": receipt["blend_sha256"],
+                               "images": images})
+        if len(run.variations) < len(run.plans):
+            _launch(run)
+        else:
+            manifest = {"schema_version": SCHEMA_VERSION, "run_id": run.run_id,
+                        "source_path": run.source_path, "source_sha256": run.source_sha256,
+                        "snapshot_sha256": run.snapshot_sha256, "frames": run.frames,
+                        "elapsed_seconds": time.monotonic() - run.started, "budget": asdict(run.budget),
+                        "plans": run.plans, "variations": run.variations}
+            (run.root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            run.status = "complete"
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        _stop(run, "failed", str(error))
+
+
+def poll():
+    import bpy
+    if _run and current() is None:
+        discard()
+        return None
+    if _run and _run.status == "running":
+        poll_child(_run)
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+        return .15
+    return None
+
+
+def preview_variations(plans: list[EditPlan], frames: list[int], budget: PreviewBudget) -> PreviewRun:
+    import bpy
+    global _run
+    if not isinstance(budget, PreviewBudget) or not 1 <= len(plans) <= 2:
+        raise ValueError("Supply one or two typed variations and a bounded preview budget")
+    payloads = []
+    for plan in plans:
+        if type(plan) is not EditPlan or not plan.actions:
+            raise ValueError("Each variation requires a nonempty typed edit plan")
+        payloads.append(asdict(parse_edit_plan(asdict(plan))))
+    scene = bpy.context.scene
+    frames = list(frames) if frames else select_frames(scene.frame_start, scene.frame_end, [], 3)
+    if (not 1 <= len(frames) <= 3 or any(type(f) is not int or not scene.frame_start <= f <= scene.frame_end
+                                         for f in frames) or len(set(frames)) != len(frames)):
+        raise ValueError("Choose up to three distinct frames in the current scene range")
+    grant = consent.current_run()
+    if grant is None:
+        raise ValueError("Start a Blender analysis run first")
+    if _run and _run.run_id == grant.run_id:
+        raise ValueError("Start a new analysis run for another preview")
+    discard()
+    root = Path(tempfile.mkdtemp(prefix="scenecheck-preview-"))
+    run = PreviewRun(grant.run_id, root, frames, budget, plans=[asdict(EditPlan(())), *payloads],
+                     scene_uid=scene.session_uid, scene_name=scene.name_full,
+                     binary=bpy.app.binary_path, source_path=bpy.data.filepath,
+                     render_paths={s.name_full: bpy.path.abspath(s.render.filepath) for s in bpy.data.scenes})
+    _run = run
+    try:
+        if run.source_path and Path(run.source_path).is_file():
+            source = Path(run.source_path)
+            if source.stat().st_size * (len(run.plans) + 1) > budget.max_bytes:
+                raise ValueError("Scene exceeds preview storage budget")
+        snapshot = root / "snapshot.blend"
+        if bpy.ops.wm.save_as_mainfile(filepath=str(snapshot), copy=True, relative_remap=True) != {"FINISHED"}:
+            raise ValueError("Could not snapshot the open scene")
+        if snapshot.stat().st_size * (len(run.plans) + 1) > budget.max_bytes:
+            raise ValueError("Snapshot exceeds preview storage budget")
+        _launch(run)
+        if not bpy.app.timers.is_registered(poll):
+            bpy.app.timers.register(poll)
+    except Exception as error:
+        _stop(run, "failed", str(error))
+        raise
+    return run
+
+
+def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> str:
+    run = current()
+    if run is None or run.run_id != run_id or run.status != "complete" or type(grant) is not consent.SaveGrant:
+        raise ValueError("No completed preview for the active run")
+    destination = Path(grant.destination)
+    item = next((v for v in run.variations[1:] if v["plan_digest"] == grant.plan_digest), None)
+    if item is None or not consent.authorize_save(grant, run_id, item["plan_digest"], str(destination)):
+        raise ValueError("Exact plan and destination approval required")
+    require_new_output(destination)
+    if destination.resolve().is_relative_to(run.root) or (run.source_path and destination.resolve() == Path(run.source_path).resolve()):
+        raise ValueError("Choose a new permanent destination")
+    # Stage on the destination volume. Publish atomically without replacing an existing file.
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".scenecheck-", delete=False) as stage:
+        staged = Path(stage.name)
+    try:
+        shutil.copyfile(item["blend"], staged)
+        if digest_file(staged) != item["blend_sha256"]:
+            raise ValueError("Reviewed preview copy has changed")
+        if not consent.authorize_save(grant, run_id, item["plan_digest"], str(destination)):
+            raise ValueError("Save approval expired")
+        if os.name == "nt":
+            os.rename(staged, destination)  # Windows refuses an existing destination.
+        else:
+            os.link(staged, destination)
+    finally:
+        staged.unlink(missing_ok=True)
+    return str(destination)
