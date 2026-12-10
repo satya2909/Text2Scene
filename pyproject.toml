@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scenecheck"
+version = "0.1.0"
+description = "Read-only scene audits for Blender"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["scenecheck", "scenecheck.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+scenecheck = ["blender_manifest.toml"]
