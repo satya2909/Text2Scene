@@ -127,7 +127,8 @@ def _scene_paths(scene):
     for owner, paths in bpy.data.file_path_map(subset=list(reachable)).items():
         library = owner.library
         if library and not library.packed_file:
-            yield bpy.path.abspath(library.filepath, library=library.parent)
+            # Blender rebases indirect Library.filepath values to the open file.
+            yield bpy.path.abspath(library.filepath)
         if getattr(owner, "packed_file", None):
             continue
         for path in paths:

@@ -180,12 +180,57 @@ def check_sampled_curve_keeps_sibling_keys():
     assert inventory["animations"][0]["keyframes"] == [1, 20]
 
 
+def check_nested_library_paths():
+    import bpy
+    from scenecheck.inventory import capture_inventory
+
+    with TemporaryDirectory() as directory:
+        main = Path(directory) / "main.blend"
+        outer = main.parent / "outer" / "outer.blend"
+        inner = outer.parent / "inner" / "inner.blend"
+        inner.parent.mkdir(parents=True)
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        image = bpy.data.images.new("Nested texture", width=1, height=1)
+        image.source = "FILE"
+        image.filepath = "//missing.png"
+        material = bpy.data.materials.new("Nested material")
+        material.node_tree.nodes.new("ShaderNodeTexImage").image = image
+        material.use_fake_user = True
+        bpy.ops.wm.save_as_mainfile(filepath=str(inner))
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        mesh = bpy.data.meshes.new("Outer mesh")
+        obj = bpy.data.objects.new("Outer object", mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        with bpy.data.libraries.load(str(inner), link=True) as (_, linked):
+            linked.materials = ["Nested material"]
+        mesh.materials.append(linked.materials[0])
+        bpy.ops.wm.save_as_mainfile(filepath=str(outer))
+        bpy.data.libraries[0].filepath = bpy.path.relpath(str(inner))
+        bpy.ops.wm.save_mainfile()
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        with bpy.data.libraries.load(str(outer), link=True) as (_, linked):
+            linked.objects = ["Outer object"]
+        bpy.context.scene.collection.objects.link(linked.objects[0])
+        bpy.ops.wm.save_as_mainfile(filepath=str(main))
+        linked.objects[0].library.filepath = bpy.path.relpath(str(outer))
+        bpy.ops.wm.save_mainfile()
+        bpy.ops.wm.open_mainfile(filepath=str(main), use_scripts=False)
+        indirect, = (lib for lib in bpy.data.libraries if lib.parent is not None)
+        assert indirect.filepath.startswith("//")
+        missing = capture_inventory(bpy.context.scene)["missing_dependencies"]
+        assert missing == [str(inner.with_name("missing.png"))], missing
+
+
 if __name__ == "__main__":
     import traceback
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     failed = False
-    for check in (check_inventory, check_nla_keyframes, check_sampled_curve_keeps_sibling_keys):
+    for check in (check_inventory, check_nla_keyframes, check_sampled_curve_keeps_sibling_keys,
+                  check_nested_library_paths):
         try:
             check()
         except Exception:
