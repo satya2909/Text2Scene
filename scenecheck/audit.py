@@ -78,7 +78,8 @@ def _inspect_artifacts(scene, output_directory, start, end):
 
     views = [""]
     if render.use_multiview:
-        views = [view.name for view in render.views if view.use]
+        active_layout_views = render.stereo_views if render.views_format == "STEREO_3D" else render.views
+        views = [view.name for view in active_layout_views if view.use]
         if settings.views_format != "INDIVIDUAL" or not views:
             return state, _unknown_sequence(
                 "artifact.unsupported_views", "PNG inspection could not determine the files for this multiview layout.",

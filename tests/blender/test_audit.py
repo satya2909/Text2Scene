@@ -180,6 +180,41 @@ def check_multiview_individual_filenames():
         assert summary.evidence["passed_structure_count"] == 2
 
 
+def check_stereo_ignores_inactive_custom_views():
+    import bpy
+
+    from scenecheck.audit import run_audit
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    scene.frame_start = scene.frame_end = 1
+    render = scene.render
+    render.use_multiview = True
+    render.views_format = "MULTIVIEW"
+    render.image_settings.file_format = "PNG"
+    render.image_settings.views_format = "INDIVIDUAL"
+    custom = render.views.new("extra")
+    custom.file_suffix = "_extra"
+    custom.use = True
+    render.filepath = "//shot_##"
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for suffix in ("L", "R"):
+            (root / f"shot_01_{suffix}.png").write_bytes(PNG)
+
+        multiview = run_audit(scene, [], 1, root)
+        missing, = [item for item in multiview.findings if item.id == "artifact.missing_frame"]
+        assert Path(missing.evidence["path"]).name == "shot_01_extra.png"
+
+        render.views_format = "STEREO_3D"
+        assert custom.use
+        stereo = run_audit(scene, [], 1, root)
+        assert [item.id for item in stereo.findings] == ["artifact.sequence_check"], stereo.findings
+        assert stereo.findings[0].evidence["expected_file_count"] == 2
+        assert stereo.findings[0].evidence["passed_structure_count"] == 2
+
+
 def check_unresolved_png_pattern_keeps_video_observation():
     import bpy
 
@@ -209,6 +244,7 @@ if __name__ == "__main__":
         check_camera_framing_and_declared_artifacts,
         check_split_png_and_mp4_directories,
         check_multiview_individual_filenames,
+        check_stereo_ignores_inactive_custom_views,
         check_unresolved_png_pattern_keeps_video_observation,
     ):
         try:
@@ -218,4 +254,4 @@ if __name__ == "__main__":
             failed = True
     if failed:
         sys.exit(1)
-    print("SceneCheck audit checks passed (5)")
+    print("SceneCheck audit checks passed (6)")
