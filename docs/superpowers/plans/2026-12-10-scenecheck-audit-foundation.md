@@ -65,7 +65,7 @@
 
 **Interfaces:** Produce `select_frames(start: int, end: int, keyframes: list[int], limit: int) -> list[int]` and `capture_inventory(scene: bpy.types.Scene) -> dict`. The inventory contains file path, scene name, frame range, fps, camera, render settings, collections, objects, animations, missing file dependencies and source revision identifier. It does not call save or mutate `scene.frame_current` permanently.
 
-- [ ] **Step 1: Write failing tests.** For `1..240` with keyframes `[1, 107, 240]` and limit `12`, assert endpoints and 107 are present, all results are sorted and unique, and length is at most 12. In Blender, make a synthetic animated cube and assert object/camera metadata and the original frame remain unchanged; repeat with no camera and expect a missing-camera finding candidate.
+- [ ] **Step 1: Write failing tests.** For `1..240` with keyframes `[1, 107, 240]` and limit `12`, assert endpoints and 107 are present, all results are sorted and unique, and length is at most 12. In Blender, make a synthetic animated cube and assert object/camera metadata and the original frame remain unchanged; repeat with no camera and expect `camera: null` in the inventory for Task 4 to report.
 - [ ] **Step 2: Run `python -m pytest tests/unit/test_frame_selection.py -v` and the headless Blender test.** Blender command: `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --background --factory-startup --disable-autoexec --python tests/blender/test_inventory.py`. Expected: failures for missing interfaces.
 - [ ] **Step 3: Implement frame selection and Blender inventory.** Use Blender data paths to collect keyframes where available; handle layered actions in Blender 5.3. Guard absent camera and external paths.
 - [ ] **Step 4: Rerun both tests.** Expected: pass, no source-scene save, at most 12 sampled frames.
@@ -89,9 +89,9 @@
 
 **Interfaces:** Produce `audit_sequence(directory: Path, stem: str, start: int, end: int) -> list[Finding]` and `run_audit(scene: bpy.types.Scene, subject_names: list[str], frame_limit: int, output_directory: Path | None) -> AuditReport`. Artifact checks use the declared sequence, not just existence of any output file. `run_audit` composes findings and records all sampled frames.
 
-- [ ] **Step 1: Write failing tests.** In a temporary directory, create frames 1 and 2 as nonempty files, frame 3 as empty, and an unrelated MP4; assert frame 3 is invalid and frame 4 missing. In Blender, run against a synthetic scene and assert report provenance, selected frames and missing-camera finding without any scene save.
+- [ ] **Step 1: Write failing tests.** In a temporary directory, create frames 1 and 2 as valid PNGs, frame 3 as empty, frame 4 as a nonempty truncated PNG, and an unrelated MP4; assert frames 3 and 4 are invalid and frame 5 missing. In Blender, run against a synthetic scene and assert report provenance, selected frames and missing-camera finding without any scene save.
 - [ ] **Step 2: Run `python -m pytest tests/unit/test_artifact_audit.py -v` and the Blender audit test.** Expected: missing-interface failures.
-- [ ] **Step 3: Implement artifact checking and report composition.** Validate filename sequence and file size; keep the MP4 observation separate. Do not label camera-space coverage as physical occlusion.
+- [ ] **Step 3: Implement artifact checking and report composition.** Validate filename sequence and PNG structure/chunk integrity with standard-library code; keep the MP4 observation separate. Do not label camera-space coverage as physical occlusion.
 - [ ] **Step 4: Rerun both tests.** Expected: pass with measured findings and stable report JSON.
 - [ ] **Step 5: Commit Task 4 files.** Suggested message: `feat: audit scene and render artifacts`.
 
