@@ -1,7 +1,12 @@
 """Camera-space framing evidence for explicitly selected Blender objects."""
 
+import json
 from math import isfinite
+from pathlib import Path
 import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
@@ -15,6 +20,8 @@ def _project_subject(scene, subjects, evidence):
     camera = scene.camera
     if camera is None:
         return {**evidence, "reason": "missing_camera"}
+    if camera.type != "CAMERA":
+        return {**evidence, "reason": "unsupported_camera_type"}
 
     depsgraph = bpy.context.evaluated_depsgraph_get()
     camera = camera.evaluated_get(depsgraph)
@@ -76,9 +83,47 @@ def _project_subject(scene, subjects, evidence):
     }
 
 
+def _measure_snapshot(scene, selected_names, evidence):
+    executable = bpy.app.binary_path
+    if not executable:
+        return {**evidence, "reason": "blender_executable_unavailable"}
+
+    try:
+        with TemporaryDirectory(prefix="scenecheck-") as directory:
+            directory = Path(directory)
+            snapshot = directory / "scene.blend"
+            request = directory / "request.json"
+            response = directory / "response.json"
+            bpy.data.libraries.write(str(snapshot), {scene}, path_remap="ABSOLUTE")
+            request.write_text(
+                json.dumps({
+                    "scene": scene.name_full,
+                    "view_layer": bpy.context.view_layer.name if bpy.context.scene == scene else None,
+                    "subjects": sorted(selected_names),
+                    "evidence": evidence,
+                }),
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [
+                    executable, "--background", "--factory-startup", "--disable-autoexec",
+                    str(snapshot), "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
+                    "--", str(request), str(response),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return json.loads(response.read_text(encoding="utf-8"))
+    except (OSError, RuntimeError, subprocess.CalledProcessError, json.JSONDecodeError):
+        return {**evidence, "reason": "isolated_evaluation_failed"}
+
+
 def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int) -> dict:
     """Estimate framing from evaluated bounding boxes and the full camera frame.
 
+    The evaluated frame comes from a temporary snapshot in a separate process.
     Bounds are [left, bottom, right, top] in normalized camera coordinates.
     Projected area is the unclipped area of the enclosing rectangle in units
     of a full frame. Framing estimates use that geometry and the clip planes.
@@ -112,13 +157,24 @@ def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int
     if selected_names - objects_by_name.keys():
         return {**evidence, "reason": "missing_subject"}
 
-    original_frame, original_subframe = scene.frame_current, scene.frame_subframe
-    original_camera = scene.camera
-    with bpy.context.temp_override(scene=scene):
-        try:
-            scene.frame_set(frame)
-            return _project_subject(scene, subjects, evidence)
-        finally:
-            scene.frame_set(original_frame, subframe=original_subframe)
-            if scene.camera != original_camera:
-                scene.camera = original_camera
+    return _measure_snapshot(scene, selected_names, evidence)
+
+
+def _run_snapshot():
+    request_path, response_path = sys.argv[sys.argv.index("--") + 1:]
+    request = json.loads(Path(request_path).read_text(encoding="utf-8"))
+    scene = next(scene for scene in bpy.data.scenes if scene.name_full == request["scene"])
+    objects_by_name = {obj.name_full: obj for obj in scene.objects}
+    subjects = [objects_by_name[name] for name in request["subjects"]]
+    evidence = request["evidence"]
+    view_layer = scene.view_layers.get(request["view_layer"]) if request["view_layer"] else None
+    with bpy.context.temp_override(scene=scene, view_layer=view_layer or scene.view_layers[0]):
+        scene.frame_set(evidence["frame"])
+        result = _project_subject(scene, subjects, evidence)
+        if bpy.app.autoexec_fail:
+            result = {**evidence, "reason": "scripted_evaluation_blocked"}
+    Path(response_path).write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    _run_snapshot()

@@ -128,21 +128,61 @@ def check_camera_switch(measure_subject):
     assert (scene.frame_current, scene.frame_subframe) == (1, 0.5)
 
 
+def check_unkeyed_edit_is_preserved(measure_subject):
+    import bpy
+
+    scene, cube = fixture()
+    cube.keyframe_insert(data_path="location", frame=1)
+    scene.frame_set(1)
+    cube.location.x = 7
+    frame_changes = []
+
+    def track_live_evaluation(changed_scene, depsgraph):
+        frame_changes.append(changed_scene.frame_current)
+
+    bpy.app.handlers.frame_change_post.append(track_live_evaluation)
+    try:
+        result = measure_subject(scene, [cube.name], 10)
+    finally:
+        bpy.app.handlers.frame_change_post.remove(track_live_evaluation)
+
+    assert result["bounds"] == [0.375, 0.375, 0.625, 0.625]
+    assert cube.location.x == 7
+    assert (scene.frame_current, scene.frame_subframe) == (1, 0)
+    assert frame_changes == []
+
+
+def check_non_camera_object(measure_subject):
+    scene, cube = fixture()
+    scene.camera = cube
+
+    result = measure_subject(scene, [cube.name], 1)
+    assert result["status"] == "unknown"
+    assert result["reason"] == "unsupported_camera_type"
+    assert result["bounds"] is None
+    assert scene.camera == cube
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    try:
-        from scenecheck.visibility import measure_subject
+    from scenecheck.visibility import measure_subject
 
-        for check in (
-            check_animated_subject,
-            check_explicit_effect_selection,
-            check_evaluated_bounds_and_partial_framing,
-            check_unknown_measurements,
-            check_behind_camera,
-            check_camera_switch,
-        ):
+    failed = False
+    for check in (
+        check_animated_subject,
+        check_explicit_effect_selection,
+        check_evaluated_bounds_and_partial_framing,
+        check_unknown_measurements,
+        check_behind_camera,
+        check_camera_switch,
+        check_unkeyed_edit_is_preserved,
+        check_non_camera_object,
+    ):
+        try:
             check(measure_subject)
-    except Exception:
-        traceback.print_exc()
+        except Exception:
+            traceback.print_exc()
+            failed = True
+    if failed:
         sys.exit(1)
-    print("SceneCheck visibility checks passed (6)")
+    print("SceneCheck visibility checks passed (8)")
