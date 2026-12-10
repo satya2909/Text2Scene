@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from .contracts import SCHEMA_VERSION
 from .edit_plan import EditAction, EditPlan, EditValue, parse_edit_plan
-from .inventory import _action_channels
+from .inventory import _action_channels, _animated_ids
 
 if TYPE_CHECKING:
     import bpy
@@ -47,6 +47,9 @@ _OBJECT_TYPES = {
 }
 _EULER_MODES = {"XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"}
 _TRANSFORM_PROPERTIES = {"location", "rotation_euler", "scale"}
+_STATIC_EDIT_ATTRIBUTES = _TRANSFORM_PROPERTIES | {
+    "delta_rotation_euler", "hide_render", "lens", "energy", "color", "default_value",
+}
 _TRANSFORM_CHANNELS = _TRANSFORM_PROPERTIES | {
     "rotation_quaternion", "rotation_axis_angle", "delta_location", "delta_rotation_euler",
     "delta_rotation_quaternion", "delta_scale",
@@ -88,44 +91,48 @@ def _read_attribute(owner, name):
 
 def _animation_curves(animation):
     yield from animation.drivers
-    if animation.action is not None:
+    if animation.action is not None and not animation.action.is_empty:
         yield from _action_channels(animation.action, animation.action_slot)
     if animation.use_nla:
         strips = [strip for track in animation.nla_tracks for strip in track.strips]
         while strips:
             strip = strips.pop()
-            if strip.action is not None:
+            if strip.action is not None and not strip.action.is_empty:
                 yield from _action_channels(strip.action, strip.action_slot)
             strips.extend(strip.strips)
 
 
-def _require_static(owner, attribute):
-    # Shader socket animation belongs to the node tree, even though the write
-    # addresses a socket. path_from_id resolves the full RNA channel in both cases.
-    block = owner.id_data
-    animation = block.animation_data
-    if animation is None:
-        return
-    canonical_path = owner.path_from_id(attribute)
-    for curve in _animation_curves(animation):
-        if curve.data_path == canonical_path:
-            raise ValueError(f"{attribute} is controlled by animation or a driver")
-        # Blender accepts a socket indexed by its name as well as by its number.
-        prefix, _, property_name = curve.data_path.rpartition(".")
-        if property_name == attribute and prefix and owner != block:
+def _animated_properties(scene):
+    # An FCurve lives on its action or driver owner, but an RNA path can reach
+    # another ID (such as Camera.data) or look up a shader input by name.
+    properties = set()
+    for block in _animated_ids(scene):
+        animation = getattr(block, "animation_data", None)
+        if animation is None:
+            continue
+        for curve in _animation_curves(animation):
+            prefix, _, attribute = curve.data_path.rpartition(".")
+            if attribute not in _STATIC_EDIT_ATTRIBUTES:
+                continue
             try:
-                animated_owner = block.path_resolve(prefix)
+                owner = block.path_resolve(prefix) if prefix else block
             except ValueError:
                 continue
-            if animated_owner == owner:
-                raise ValueError(f"{attribute} is controlled by animation or a driver")
+            if hasattr(owner, "bl_rna"):
+                properties.add((owner, attribute))
+    return properties
 
 
-def _property_mutation(owner, name, value, *, attribute=None, desired=None, verify=None):
+def _require_static(animated, owner, attribute):
+    if (owner, attribute) in animated:
+        raise ValueError(f"{attribute} is controlled by animation or a driver")
+
+
+def _property_mutation(animated, owner, name, value, *, attribute=None, desired=None, verify=None):
     attribute = attribute or name
     if owner.is_property_readonly(attribute):
         raise ValueError(f"{name} is read-only")
-    _require_static(owner, attribute)
+    _require_static(animated, owner, attribute)
     return _Mutation(
         name, lambda: _read_attribute(owner, attribute),
         lambda new_value: setattr(owner, attribute, new_value),
@@ -134,7 +141,7 @@ def _property_mutation(owner, name, value, *, attribute=None, desired=None, veri
     )
 
 
-def _aim_camera(scene, camera, action):
+def _aim_camera(scene, camera, action, animated):
     target = _resolve(scene, action.value)
     if target == camera:
         raise ValueError("Camera and aim target must be different objects")
@@ -147,19 +154,25 @@ def _aim_camera(scene, camera, action):
         or camera.delta_scale.z <= 0
     ):
         raise ValueError("Camera aim requires an unparented Euler camera with a direct rotation")
-    _require_static(camera, "delta_rotation_euler")
+    _require_static(animated, camera, "delta_rotation_euler")
     layer = next(
-        (layer for layer in scene.view_layers if camera.name in layer.objects and target.name in layer.objects),
+        (
+            layer for layer in scene.view_layers
+            if camera.visible_get(view_layer=layer) and target.visible_get(view_layer=layer)
+        ),
         None,
     )
     if layer is None:
-        raise ValueError("Camera and aim target need a shared view layer")
+        raise ValueError("Camera and aim target must be visible in a shared view layer")
 
     def evaluated_direction():
         layer.update()
-        camera_matrix = camera.evaluated_get(layer.depsgraph).matrix_world.copy()
-        target_position = target.evaluated_get(layer.depsgraph).matrix_world.translation
-        direction = target_position - camera_matrix.translation
+        evaluated_camera = camera.evaluated_get(layer.depsgraph)
+        evaluated_target = target.evaluated_get(layer.depsgraph)
+        if not (evaluated_camera.is_evaluated and evaluated_target.is_evaluated):
+            raise ValueError("Camera and aim target must both be evaluated")
+        camera_matrix = evaluated_camera.matrix_world.copy()
+        direction = evaluated_target.matrix_world.translation - camera_matrix.translation
         if not all(isfinite(component) for component in direction) or direction.length_squared <= 1e-12:
             raise ValueError("Camera and aim target need distinct finite positions")
         return camera_matrix, direction.normalized()
@@ -174,10 +187,10 @@ def _aim_camera(scene, camera, action):
         if not forward.dot(direction) >= 0.99999:
             raise ValueError("Evaluated camera does not point at the aim target")
 
-    return _property_mutation(camera, "rotation_euler", None, desired=rotation, verify=verify)
+    return _property_mutation(animated, camera, "rotation_euler", None, desired=rotation, verify=verify)
 
 
-def _material_mutation(scene, obj, action):
+def _material_mutation(scene, obj, action, animated):
     index = action.material_slot
     if index >= len(obj.material_slots) or obj.material_slots[index].material is None:
         raise ValueError(f"Object {obj.name!r} has no material in slot {index}")
@@ -199,12 +212,12 @@ def _material_mutation(scene, obj, action):
     socket = shader.inputs.get(_MATERIAL_SOCKETS[action.property])
     if socket is None or socket.is_linked:
         raise ValueError(f"Material {material.name!r} needs an unlinked {action.property} input")
-    return _property_mutation(socket, action.property, action.value, attribute="default_value")
+    return _property_mutation(animated, socket, action.property, action.value, attribute="default_value")
 
 
 def _keyframe_mutation(obj, action):
     animation = obj.animation_data
-    if animation is None or animation.action is None or len(animation.nla_tracks):
+    if animation is None or animation.action is None or animation.action.is_empty or len(animation.nla_tracks):
         raise ValueError("Keyframe shifts require an active action without NLA tracks")
     _require_single_user(animation.action)
     curves = tuple(_action_channels(animation.action, animation.action_slot))
@@ -244,7 +257,7 @@ def _keyframe_mutation(obj, action):
     return _Mutation("frames", read, write, desired, lambda values: values[::3])
 
 
-def _prepare(scene, action):
+def _prepare(scene, action, animated):
     if action.type == "asset_placement":
         raise ValueError("Asset placement requires a validated asset importer")
 
@@ -264,18 +277,18 @@ def _prepare(scene, action):
     if name in _TRANSFORM_PROPERTIES or name == "hide_render":
         if name == "rotation_euler" and obj.rotation_mode not in _EULER_MODES:
             raise ValueError("Euler rotation edits require an object in Euler rotation mode")
-        return _property_mutation(obj, name, action.value)
+        return _property_mutation(animated, obj, name, action.value)
     if name == "target":
-        return _aim_camera(scene, obj, action)
+        return _aim_camera(scene, obj, action, animated)
     if action.type == "material":
-        return _material_mutation(scene, obj, action)
+        return _material_mutation(scene, obj, action, animated)
     if action.type == "keyframe_shift":
         return _keyframe_mutation(obj, action)
 
     _require_single_user(obj.data)
     if name == "lens" and obj.data.type != "PERSP":
         raise ValueError("Lens edits require a perspective camera")
-    return _property_mutation(obj.data, name, action.value)
+    return _property_mutation(animated, obj.data, name, action.value)
 
 
 def apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan) -> EditResult:
@@ -288,10 +301,13 @@ def apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan) -> EditResult:
         raise ValueError("Expected a validated EditPlan")
     plan = parse_edit_plan(asdict(plan))
 
+    animated = set()
+    if any(action.type not in ("keyframe_shift", "asset_placement") for action in plan.actions):
+        animated = _animated_properties(scene)
     prepared = []
     for index, action in enumerate(plan.actions, 1):
         try:
-            prepared.append(_prepare(scene, action))
+            prepared.append(_prepare(scene, action, animated))
         except ValueError as error:
             raise ValueError(f"Action {index} on {action.target!r}: {error}") from error
 

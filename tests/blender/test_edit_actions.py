@@ -95,7 +95,57 @@ def check_animated_properties():
         assert tuple(principled.inputs["Base Color"].default_value) == (0.25, 0.5, 1, 1)
 
 
-def check_dependent_aim():
+def check_cross_id_animation():
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    camera = scene.objects["Camera"]
+    light = scene.objects["Light"]
+
+    assert camera.keyframe_insert(data_path="location", index=0, frame=1)
+    animation = camera.animation_data
+    channelbag = animation.action.layers[0].strips[0].channelbag(animation.action_slot)
+    curve = channelbag.fcurves[0]
+    curve.data_path = "data.lens"
+    curve.keyframe_points[0].co.y = 22
+
+    driver_curve = light.driver_add("location", 0)
+    driver_curve.data_path = "data.energy"
+    driver = driver_curve.driver
+    driver.type = "SUM"
+    scene["fixture_cross_id_energy"] = 330.0
+    variable = driver.variables.new()
+    variable.targets[0].id_type = "SCENE"
+    variable.targets[0].id = scene
+    variable.targets[0].data_path = '["fixture_cross_id_energy"]'
+
+    scene.frame_set(1)
+    assert camera.data.lens == 22 and light.data.energy == 330
+    _reject(scene, _action("camera", "Camera", "lens", 80))
+    _reject(scene, _action("light", "Light", "energy", 400))
+    _apply(scene, _action("camera", "Camera", "location", [1, 2, 3]))
+    scene.frame_set(2)
+    assert camera.data.lens == 22 and light.data.energy == 330
+    assert tuple(camera.location) == (1, 2, 3)
+
+
+def check_empty_action():
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=False)
+    scene = bpy.context.scene
+    cube = scene.objects["Cube"]
+    action = bpy.data.actions.new("Empty Action")
+    cube.animation_data_create().action = action
+    assert action.is_empty
+    result = _apply(scene, _action("object", "Cube", "hide_render", True))
+    assert cube.hide_render and result.changes[0].new_value is True
+    assert cube.animation_data.action == action
+    _reject(scene, _action("keyframe_shift", "Cube", "frames", 5))
+
+
+def check_dependent_aim(hidden=False):
     import bpy
 
     bpy.ops.wm.read_factory_settings(use_empty=False)
@@ -108,6 +158,11 @@ def check_dependent_aim():
     original_camera = camera.matrix_world.copy()
     original_target = cube.matrix_world.copy()
     original_lens = camera.data.lens
+    if hidden:
+        cube.hide_viewport = True
+        bpy.context.view_layer.update()
+        assert cube.name in bpy.context.view_layer.objects
+        assert not cube.evaluated_get(bpy.context.view_layer.depsgraph).is_evaluated
     _reject(
         scene,
         _action("camera", "Camera", "lens", 65),
@@ -116,6 +171,9 @@ def check_dependent_aim():
     )
     assert camera.data.lens == original_lens
     assert camera.matrix_world == original_camera
+    if hidden:
+        cube.hide_viewport = False
+        bpy.context.view_layer.update()
     assert cube.matrix_world == original_target
 
 
@@ -232,5 +290,8 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     run()
     check_animated_properties()
+    check_cross_id_animation()
+    check_empty_action()
     check_dependent_aim()
+    check_dependent_aim(hidden=True)
     print("Typed Blender repair checks passed")
