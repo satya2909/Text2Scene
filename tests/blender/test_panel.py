@@ -1,0 +1,100 @@
+"""Exercise SceneCheck registration and audit operators in background Blender."""
+
+import json
+from hashlib import sha256
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+
+def check_panel():
+    import bpy
+    import scenecheck
+
+    scenecheck.register()
+    try:
+        assert hasattr(bpy.types, "SCENECHECK_PT_audit"), "SceneCheck panel was not registered"
+        assert not bpy.ops.scenecheck.export_report.poll()
+
+        scene = bpy.context.scene
+        scene.frame_start, scene.frame_end = 1, 3
+        scene.render.filepath = "//shot_"
+        scene.render.image_settings.file_format = "PNG"
+        scene.frame_set(2, subframe=0.25)
+        cube = scene.objects["Cube"]
+        cube.location.x = 7
+        camera = scene.camera
+        active = bpy.context.view_layer.objects.active
+        assert active == cube
+        dirty = bpy.data.is_dirty
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            assert bpy.ops.scenecheck.audit(frame_limit=2, use_selected_subjects=False) == {"FINISHED"}
+            assert not bpy.data.filepath
+            assert bpy.data.is_dirty == dirty
+            assert (scene.frame_current, scene.frame_subframe, scene.camera, cube.location.x) == (2, 0.25, camera, 7)
+            assert bpy.context.view_layer.objects.active == active
+            assert not list(root.iterdir())
+
+            report = export_report(bpy, root / "unsaved.json")
+            assert report["schema_version"] == 1
+            assert report["source_path"] is None
+            assert report["sampled_frames"] == [1, 3]
+            assert report["inventory"]["occlusion"] == "unknown"
+
+            source = root / "fixture.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=str(source))
+            original = source.read_bytes()
+            modified_at = source.stat().st_mtime_ns
+            dirty = bpy.data.is_dirty
+            empty = root / "shot_0002.png"
+            empty.touch()
+            assert bpy.ops.scenecheck.audit(frame_limit=1, use_selected_subjects=True, output_directory=str(root)) == {
+                "FINISHED",
+            }
+            assert (scene.frame_current, scene.frame_subframe, scene.camera, cube.location.x) == (2, 0.25, camera, 7)
+            assert bpy.context.view_layer.objects.active == active
+            assert bpy.data.is_dirty == dirty
+            assert set(root.iterdir()) == {source, empty, root / "unsaved.json"}
+
+            report = export_report(bpy, root / "saved.json")
+            assert report["schema_version"] == 1
+            assert report["source_path"] == str(source)
+            assert report["inventory"]["source_file_revision"] == f"blend-sha256:{sha256(original).hexdigest()}"
+            assert report["inventory"]["subject_names"] == ["Cube"]
+            assert report["sampled_frames"] == [1]
+            findings = {item["id"]: item for item in report["findings"]}
+            assert findings["subject.camera_framing"]["evidence"]["status"] == "measured"
+            assert findings["artifact.empty_frame"]["frames"] == [2]
+            assert Path(findings["artifact.empty_frame"]["evidence"]["path"]) == empty
+            assert source.read_bytes() == original and source.stat().st_mtime_ns == modified_at
+
+            # An explicit export path cannot overwrite the source file.
+            try:
+                bpy.ops.scenecheck.export_report(filepath=str(source))
+            except RuntimeError:
+                pass
+            assert source.read_bytes() == original and source.stat().st_mtime_ns == modified_at
+            assert not (root / "fixture.json").exists()
+
+            # Loading another file must invalidate the prior report.
+            bpy.ops.wm.open_mainfile(filepath=str(source), use_scripts=False)
+            assert not bpy.ops.scenecheck.export_report.poll()
+    finally:
+        scenecheck.unregister()
+
+    assert not hasattr(bpy.types, "SCENECHECK_PT_audit")
+    assert "audit" not in dir(bpy.ops.scenecheck)
+    assert "export_report" not in dir(bpy.ops.scenecheck)
+
+
+def export_report(bpy, path):
+    assert bpy.ops.scenecheck.export_report(filepath=str(path)) == {"FINISHED"}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    check_panel()
+    print("SceneCheck panel and operators passed (saved and unsaved scenes)")

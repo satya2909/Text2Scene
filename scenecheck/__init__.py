@@ -2,8 +2,14 @@
 
 
 def register() -> None:
-    """Enable the extension before any Blender classes are added."""
+    """Register the audit controls in Blender."""
+    from . import panel
+
+    panel.register()
 
 
 def unregister() -> None:
-    """Disable the extension before any Blender classes are added."""
+    """Remove the audit controls and discard the session report."""
+    from . import panel
+
+    panel.unregister()
