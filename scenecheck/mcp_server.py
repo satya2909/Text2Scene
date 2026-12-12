@@ -99,13 +99,13 @@ async def cancel_generation(job_id: str) -> dict:
 
 @server.tool()
 async def generation_recovery_candidates() -> list[dict]:
-    """List at most 20 account-owned Meshy tasks matching an unknown local submission."""
+    """List possible tasks for manual account review; no unknown intent is auto-bound."""
     return await anyio.to_thread.run_sync(_generation_provider.recovery_candidates)
 
 
 @server.tool()
 async def recover_generation(job_id: str) -> dict:
-    """Attach a matching account-owned task ID after a lost submit response."""
+    """Read a locally known task; unknown-outcome candidates require manual account review."""
     job = await anyio.to_thread.run_sync(_generation_provider.recover_generation, job_id)
     nonce = _generation_provider.reservation_nonce(job_id)
     if nonce:

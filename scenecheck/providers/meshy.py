@@ -200,7 +200,7 @@ class MeshyProvider:
         return self._job_nonces.get(job_id)
 
     def recovery_candidates(self) -> list[dict]:
-        """One bounded account-owned task page, matched to local unknown intents."""
+        """Show possible account tasks; provider fields cannot prove intent ownership."""
         if not self._unknown:
             return []
         response = self._request("GET", "/openapi/v2/tasks?type=text-to-3d&page_size=20", None, self._api_key())
@@ -212,7 +212,8 @@ class MeshyProvider:
             matches = self._matching_intents(row)
             if matches:
                 candidates.append({"job_id": row["id"], "state": row.get("status", "unknown"),
-                                   "spec_digest": spec_digest(AssetSpec(**matches[-1]["spec"]))})
+                                   "association": "unresolved", "possible_intents": len(matches),
+                                   "next_action": "Review in Meshy account; no automatic provenance or charge binding"})
         return candidates
 
     def _matching_intents(self, row: dict) -> list[dict]:
@@ -240,22 +241,7 @@ class MeshyProvider:
             return self._jobs[job_id][0]
         if not any(candidate["job_id"] == job_id for candidate in self.recovery_candidates()):
             raise ValueError("Task is not a matching account-owned recovery candidate")
-        row = self._request("GET", f"/openapi/v2/tasks/{job_id}", None, self._api_key())
-        if not isinstance(row, dict) or row.get("id") != job_id:
-            raise ValueError("Invalid Meshy recovery task")
-        matches = self._matching_intents(row)
-        intent = matches[-1] if matches else None
-        if intent is None:
-            raise ValueError("Task does not match a pending submission")
-        intent_id = intent["intent_id"]
-        spec = AssetSpec(**intent["spec"])
-        job = GenerationJob(job_id, self.name, spec_digest(spec), intent["estimated_cost"], "credits")
-        self._jobs[job_id] = (job, spec)
-        if isinstance(intent.get("reservation_nonce"), str):
-            self._job_nonces[job_id] = intent["reservation_nonce"]
-        del self._unknown[intent_id]
-        self._save()
-        return job
+        raise ValueError("Meshy task association is unresolved; manual account review is required")
 
     def _known(self, job_id: str):
         if job_id not in self._jobs:

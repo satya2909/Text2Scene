@@ -113,9 +113,62 @@ def test_persisted_job_and_unknown_outcome_recovery(tmp_path, caplog):
             MeshyProvider(request=ambiguous, api_key=lambda: "top-secret", store_path=store).submit_generation(spec, grant2)
     recovered = MeshyProvider(request=ambiguous, api_key=lambda: "top-secret", store_path=store)
     assert recovered.has_unknown(spec_digest(spec))
-    assert recovered.recovery_candidates()[0]["job_id"] == "task-4"
-    assert recovered.recover_generation("task-4").job_id == "task-4"
-    assert recovered.reservation_nonce("task-4") == grant2.nonce
-    assert not recovered.has_unknown(spec_digest(spec))
+    candidate = recovered.recovery_candidates()[0]
+    assert {key: candidate[key] for key in ("job_id", "state", "association", "possible_intents")} == {
+        "job_id": "task-4", "state": "PENDING", "association": "unresolved", "possible_intents": 1}
+    with pytest.raises(ValueError, match="manual account review"):
+        recovered.recover_generation("task-4")
+    assert recovered.reservation_nonce("task-4") is None
+    assert recovered.has_unknown(spec_digest(spec))
     assert "top-secret" not in caplog.text and "top-secret" not in store.read_text()
+    consent.end_run()
+
+
+def test_same_prompt_unknown_intents_never_bind_wrong_digest_or_reservation(tmp_path):
+    store = tmp_path / "jobs.json"
+    spec_a = AssetSpec("chair", "painted", (1, 1, 1), "game")
+    spec_b = AssetSpec("chair", "painted", (2, 1, 1), "film")
+    run = consent.begin_run("local", [])
+    created_at = int(datetime.now(timezone.utc).timestamp() * 1000) + 1000
+    task = {"id": "possible-task", "status": "PENDING", "created_at": created_at,
+            "input": {"prompt": "painted chair", "ai_model": "meshy-7.5", "texture_model": "meshy-7"}}
+    def request(method, path, payload, key):
+        if method == "POST":
+            raise TimeoutError("lost response")
+        if "?" in path:
+            return {"data": [task]}
+        return task
+    provider = MeshyProvider(request=request, api_key=lambda: "secret", store_path=store)
+    for spec in (spec_a, spec_b):
+        grant = consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits")
+        with pytest.raises(ValueError, match="outcome unknown"):
+            provider.submit_generation(spec, grant)
+    assert provider.recovery_candidates()[0]["possible_intents"] == 2
+    with pytest.raises(ValueError, match="manual account review"):
+        provider.recover_generation("possible-task")
+    assert provider.reservation_nonce("possible-task") is None
+    assert provider.has_unknown(spec_digest(spec_a)) and provider.has_unknown(spec_digest(spec_b))
+    assert "possible-task" not in provider._jobs
+    consent.end_run()
+
+
+def test_independent_same_prompt_account_task_is_unresolved(tmp_path):
+    store = tmp_path / "jobs.json"
+    spec = AssetSpec("chair", "painted", (1, 1, 1))
+    run = consent.begin_run("local", [])
+    grant = consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits")
+    created_at = int(datetime.now(timezone.utc).timestamp() * 1000) + 1000
+    account_task = {"id": "independent-task", "status": "SUCCEEDED", "created_at": created_at,
+                    "input": {"prompt": "painted chair", "ai_model": "meshy-7.5", "texture_model": "meshy-7"}}
+    def request(method, path, payload, key):
+        if method == "POST":
+            raise TimeoutError("unknown")
+        return {"data": [account_task]} if "?" in path else account_task
+    provider = MeshyProvider(request=request, api_key=lambda: "secret", store_path=store)
+    with pytest.raises(ValueError, match="outcome unknown"):
+        provider.submit_generation(spec, grant)
+    assert provider.recovery_candidates()[0]["association"] == "unresolved"
+    with pytest.raises(ValueError, match="manual account review"):
+        provider.recover_generation("independent-task")
+    assert provider.reservation_nonce("independent-task") is None
     consent.end_run()
