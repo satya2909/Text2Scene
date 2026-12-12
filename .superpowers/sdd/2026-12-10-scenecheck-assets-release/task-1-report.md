@@ -52,3 +52,15 @@ Addressed all three findings in `task-1-review.md`:
 | `python -m pytest tests/unit tests/integration -q` | 103 passed in 53.74s. |
 
 Self-review: the provider request is now downstream of a Blender-side one-use grant. The panel test invokes its draw method with a recording layout and asserts the credit is actually rendered with the search control. Bridge integration tests assert a subject mismatch cannot consume the grant and a matching request consumes it once. The MCP denial test proves provider search is not invoked after a consent failure. Source `.blend` files and legacy edits were not changed.
+
+## Scoped re-review fix (2026-12-12)
+
+For rights that prohibit commercial use, free-text `intended_use` cannot prove compatibility. Explicitly commercial text is `incompatible_terms`; all other text, including `advertisement`, `personal project`, and `non-commercial film`, stays `unresolved_use` and cannot auto-select. This is conservative until a structured use classification exists.
+
+| Command | Result |
+| --- | --- |
+| `python -m pytest tests/unit/test_asset_eligibility.py::test_restricted_rights_need_confirmed_use_classification -q` before fix | RED: 1 failed; `advertisement` incorrectly returned `eligible`. |
+| `python -m pytest tests/unit/test_asset_eligibility.py tests/integration/test_polyhaven_adapter.py -q` | 10 passed in 1.10s. |
+| `python -m pytest tests/unit tests/integration -q` | 104 passed in 58.39s. |
+
+The existing `pyreadline3` shutdown exception appeared after the passing summaries. No Blender UI or asset-download path changed in this scoped fix.

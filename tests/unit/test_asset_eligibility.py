@@ -27,6 +27,16 @@ def test_unknown_use_is_visible_and_cc0_can_be_selected():
     assert eligible(candidate("open"), None)
 
 
+def test_restricted_rights_need_confirmed_use_classification():
+    from dataclasses import replace
+    restricted = replace(candidate("restricted", "non-commercial only"),
+                         rights=AssetRights(False, True, False))
+    for use in ("advertisement", "personal project", "non-commercial film"):
+        assert eligibility_state(restricted, use) == "unresolved_use"
+        assert not eligible(restricted, use)
+    assert eligibility_state(restricted, "commercial scene") == "incompatible_terms"
+
+
 def test_structured_attributed_rights_and_redistribution():
     from dataclasses import replace
     attributed = replace(candidate("attributed", "CC BY 4.0"),

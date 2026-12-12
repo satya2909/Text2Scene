@@ -61,10 +61,13 @@ def eligibility_state(candidate: AssetCandidate, intended_use: str | None) -> st
     if rights.requires_attribution and (not rights.attribution_text.strip()
                                          or rights.attribution_text.strip() != candidate.attribution_requirements.strip()):
         return "unresolved_terms"
-    if not rights.allows_commercial and (not intended_use or not intended_use.strip()):
+    if not rights.allows_commercial:
+        # Free-text descriptions cannot prove non-commercial use. Explicitly
+        # commercial requests conflict; every other description needs review.
+        use = (intended_use or "").strip().lower()
+        if re.search(r"\bcommercial\b", use) and not re.search(r"\bnon[\s-]?commercial\b", use):
+            return "incompatible_terms"
         return "unresolved_use"
-    if not rights.allows_commercial and "commercial" in intended_use.lower():
-        return "incompatible_terms"
     return "eligible"
 
 
