@@ -122,8 +122,9 @@ async def check_companion(port, token):
         await session.initialize()
         assert {tool.name for tool in (await session.list_tools()).tools} == {
             "get_status", "audit_scene", "get_report", "get_media", "preview_variations",
-            "get_progress", "cancel_operation",
+            "get_progress", "cancel_operation", "submit_directions", "compare_reference",
         }
+        assert "explore_scene" in {prompt.name for prompt in (await session.list_prompts()).prompts}
         response = await session.call_tool("get_status", {})
         assert json.loads(response.content[0].text)["result"]["ready"]
         refused = await session.call_tool("audit_scene", {"subject_names": [], "frame_limit": 1})

@@ -19,7 +19,17 @@ In Blender, open **Edit → Preferences → Get Extensions**, choose **Install f
 3. To check render artifacts, optionally select a **Render Output Directory**. SceneCheck checks the PNG sequence declared in Blender's render settings and looks for MP4 files in the selected folder. For an unsaved file with a relative PNG output path, the selected directory is the base for that path.
 4. Review the sampled frames, findings, and check coverage in the sidebar. Choose **Export Report** and select a new `.json` file to save the full report, including framing evidence, frame selection reasons and source provenance. The latest report is held in memory and cleared when you open another file or disable the extension.
 
-The local audit requires no API key and sends no data to external services. It checks for missing cameras or dependencies, measures the selected geometry's camera-space bounds, and checks expected PNGs for missing, empty or structurally invalid files. Physical occlusion, PNG pixel decoding and MP4 integrity are unknown. AI art direction and reference comparison are unavailable in this milestone.
+The local audit requires no API key and sends no data to external services. It checks for missing cameras or dependencies, measures the selected geometry's camera-space bounds, and checks expected PNGs for missing, empty or structurally invalid files. Physical occlusion, PNG pixel decoding and MP4 integrity are unknown.
+
+## Assistant exploration and reference review
+
+Install the companion dependencies with `python -m pip install -e ".[companion]"`. Start Blender, then configure your MCP client to run `scenecheck-mcp` with `SCENECHECK_PORT` and `SCENECHECK_TOKEN` from this Blender session. The bridge binds to loopback only. In the SceneCheck sidebar, choose **Allow Hosted Analysis** for each run; the dialog lists the scene data and selected media that may leave the device. Select the reference image or MP4 there before starting the assistant. Each selected file is limited to 8 MiB. End Run revokes that access, including after switching scenes.
+
+Use the `explore_scene` MCP prompt. It guides the assistant through one audit, 2–3 evidence-grounded art directions, and two typed preview plans. Submitting directions automatically starts two temporary variations plus the original. Each variation has at most three representative frames. Preview edits are limited to the supported camera, light, object, material and timing actions; an asset gap remains unresolved until a suitable asset is placed and verified. The assistant's artistic judgments are labeled `visual` and remain separate from measured audit findings.
+
+For reference review, install FFmpeg and ffprobe on `PATH`. `compare_reference` samples up to three scaled reference frames after Blender grants access to that file. Scene preview frames must be reviewed and explicitly shared in the sidebar before the assistant can fetch them. The result preserves the reference duration and the scene frame range/fps separately; the assistant maps corresponding shots by visible content, not matching frame numbers. If hosted analysis is not enabled, the local audit and **Preview Camera Lenses Locally** remain usable in Blender without sending scene facts or media to the MCP companion.
+
+Preview copies remain temporary until you review an exact edit plan and choose a new `.blend` destination in Blender. Saving is a separate approval. The original scene file is not replaced.
 
 ## Blender-AI-tool
 🧠 Text-to-3D Scene Generator with Agentic AI

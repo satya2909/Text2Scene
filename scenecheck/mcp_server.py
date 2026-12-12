@@ -2,12 +2,18 @@
 
 import json
 import os
+import re
 import socket
+import base64
+from pathlib import Path
+import tempfile
 import anyio
 
 from mcp.server.fastmcp import FastMCP
 
 from .contracts import SCHEMA_VERSION
+from .directions import validate_directions
+from .reference import ReferenceFrame, sample_reference, reference_duration
 from .rpc import MAX_REQUEST, MAX_RESPONSE, RPC_TIMEOUT
 
 
@@ -86,6 +92,82 @@ async def get_progress(run_id: str) -> dict:
 async def cancel_operation(run_id: str) -> dict:
     """Cancel the authorized operation. An empty run ID selects the active hosted audit."""
     return await _call("cancel_operation", {"run_id": run_id})
+
+
+@server.tool()
+async def submit_directions(run_id: str, proposal: dict, frames: list[int]) -> dict:
+    """Validate 2-3 grounded visual directions and automatically start two typed previews.
+
+    Requires this run's Blender-side hosted grant. Each direction identifies scene
+    evidence and unresolved asset gaps; the first two supply bounded edit plans.
+    """
+    directions = validate_directions(proposal)
+    # The bridge checks the run/scene grant and revalidates both typed plans.
+    plans = [proposal["directions"][index]["preview_plan"] for index in range(2)]
+    return await _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames})
+
+
+@server.tool()
+async def compare_reference(run_id: str, reference_name: str, scene_frames: list[dict], max_frames: int = 3) -> dict:
+    """Supply consented reference samples and reviewed scene PNGs with separate time bases.
+
+    Scene frames are entries {name, frame}; each name must have been explicitly
+    shared in Blender. Shot correspondence remains a visual assistant judgment.
+    """
+    if type(scene_frames) is not list or len(scene_frames) > 3 or any(
+        type(item) is not dict or set(item) != {"name", "frame"}
+        or type(item["name"]) is not str or type(item["frame"]) is not int
+        or not re.fullmatch(r"v[0-2]-[0-9]+\.png", item["name"])
+        or item["name"] != f"v{item['name'].split('-')[0][1:]}-{item['frame']}.png"
+        for item in scene_frames
+    ):
+        raise ValueError("Supply up to three reviewed scene frames with names and frame numbers")
+    report = (await _call("get_report", {"run_id": run_id}))["result"]
+    media = (await _call("get_media", {"run_id": run_id, "name": reference_name}))["result"]
+    suffix = Path(reference_name).suffix.lower()
+    if suffix not in {".mp4", ".png", ".jpg", ".jpeg", ".webp"}:
+        raise ValueError("Unsupported reference type")
+    with tempfile.TemporaryDirectory(prefix="scenecheck-reference-") as directory:
+        path = Path(directory) / ("reference" + suffix)
+        path.write_bytes(base64.b64decode(media["data"], validate=True))
+        duration = reference_duration(path)
+        samples = sample_reference(path, max_frames)
+    fps = report["inventory"]["fps"]
+    start, end = report["inventory"]["frame_range"]
+    previews = []
+    for item in scene_frames:
+        image = (await _call("get_media", {"run_id": run_id, "name": item["name"]}))["result"]
+        if image["mime_type"] != "image/png" or not start <= item["frame"] <= end:
+            raise ValueError("Scene preview must be a reviewed PNG in the scene range")
+        previews.append({"frame": item["frame"], "time_seconds": (item["frame"] - start) / fps,
+                         "mime_type": "image/png", "data": image["data"]})
+    return {"schema_version": SCHEMA_VERSION, "judgment_kind": "visual",
+            "reference": {"duration_seconds": duration, "frames": [
+                {"time_seconds": frame.time_seconds, "mime_type": frame.mime_type,
+                 "data": base64.b64encode(frame.data).decode("ascii")} for frame in samples]},
+            "scene": {"duration_seconds": (end - start + 1) / fps, "fps": fps,
+                      "frame_range": [start, end], "frames": previews},
+            "guidance": "Map semantic shots using visible content; do not equate frame indices or timestamps."}
+
+
+@server.prompt()
+def explore_scene(brief: str = "", reference_name: str = "") -> str:
+    """Guide a consented assistant through audit, directions and automatic previews."""
+    return (
+        "Ask the creator to start Hosted Analysis in Blender for this run and select any reference media there. "
+        "Use audit_scene once and read its run_id. Treat measured audit findings separately from your visual judgments. "
+        "If a reference was selected, use compare_reference with the approved media name and only reviewed scene frames; "
+        "keep reference and scene durations separate and map semantic shots visually. "
+        "Propose 2-3 distinct directions grounded in named scene evidence. State focal subject, shot plan, mood, "
+        "palette, lighting, timing, required scene changes, unresolved asset gaps and effort. Label AI judgments visual. "
+        "Never claim lighting or camera edits fix missing assets. Build two supported typed edit plans and submit "
+        "them with submit_directions; that call automatically invokes preview_variations for two temporary variations "
+        "plus the original. Poll get_progress. Ask the creator to review/share selected frames in Blender, then "
+        "fetch only approved frames through get_media. Summarize before/after visual evidence, improvements, "
+        "regressions, unresolved gaps and any preview failures. If Hosted Analysis is not enabled, stop hosted "
+        "tool calls; local audit and camera preview remain available in Blender. "
+        f"Brief: {brief[:2000]}. Reference name: {reference_name[:255]}."
+    )
 
 
 def main():

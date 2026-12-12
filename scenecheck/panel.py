@@ -26,10 +26,14 @@ _FINDINGS_LIMIT = 12
 
 
 def _current_report(context):
+    grant = consent.current_run()
+    if grant is None or grant.mode != "local":
+        return None
     job = audit_job.current()
-    if job and job.status == "complete" and consent.current_run().mode == "local":
+    if job and job.status == "complete" and job.run_id == grant.run_id:
         return job.report
-    if _latest and context.scene and _latest[0] == context.scene.session_uid:
+    if (_latest and context.scene and _latest[0] == context.scene.session_uid
+            and _latest[1].run_id == grant.run_id):
         return _latest[1]
     return None
 
@@ -131,6 +135,7 @@ class SCENECHECK_OT_hosted_run(bpy.types.Operator):
         layout.label(text="file paths, render settings, sampled frames and findings.")
         layout.label(text="Allows one preview set: original + two edits, up to 9 frames at 480 px.")
         layout.label(text="Preview limits: 4 samples, 180 seconds, 1 GiB. Frames are reviewed locally.")
+        layout.label(text="For reference comparison, select one image or MP4 (8 MiB maximum).")
         layout.prop(self, "media_path")
         if self.media_path:
             layout.label(text="Also shares the contents of this file (8 MiB maximum):")
@@ -379,9 +384,13 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
         _draw_jobs(layout)
         if bridge := get_bridge():
             grant = bridge.current_grant(context.scene.session_uid)
-            layout.label(text="Hosted analysis enabled" if grant and grant.mode == "hosted" else "Local only")
+            active = consent.current_run()
+            if active and not grant:
+                layout.label(text="Run belongs to another scene", icon="INFO")
+            else:
+                layout.label(text="Hosted analysis enabled" if grant and grant.mode == "hosted" else "Local only")
             layout.operator(SCENECHECK_OT_hosted_run.bl_idname)
-            if grant:
+            if active:
                 layout.operator(SCENECHECK_OT_end_run.bl_idname)
         if error := get_bridge_error():
             layout.label(text="Assistant bridge unavailable", icon="ERROR")
@@ -416,8 +425,8 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
         unknown_count = sum(finding.evidence.get("status") == "unknown" for finding in report.findings)
         if unknown_count:
             coverage.label(text=f"Findings marked unknown: {unknown_count}")
-        coverage.label(text="Reference comparison unavailable")
-        coverage.label(text="AI art direction unavailable")
+        coverage.label(text="Reference and AI directions: hosted run only" if consent.current_run().mode == "local"
+                       else "Reference comparison requires reviewed frames")
 
         findings = sorted(report.findings, key=lambda item: _SEVERITY_ORDER[item.severity])
         layout.label(text=f"Findings ({len(findings)})")
