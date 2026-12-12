@@ -10,7 +10,7 @@ def digest(path):
         return file_digest(source, "sha256").hexdigest()
 
 
-def main(blend, renders):
+def main(blend, renders, output=None):
     import bpy
     from scenecheck.audit import run_audit
 
@@ -24,7 +24,7 @@ def main(blend, renders):
                        sample_frames=[1, 107, 240])
     if digest(blend) != before:
         raise AssertionError("Source changed during acceptance")
-    print(json.dumps({"source_sha256": before, "scene_frames": [scene.frame_start, scene.frame_end],
+    evidence = {"source_sha256": before, "scene_frames": [scene.frame_start, scene.frame_end],
                       "fps": scene.render.fps / scene.render.fps_base,
                       "scene_seconds": (scene.frame_end - scene.frame_start + 1) / (scene.render.fps / scene.render.fps_base),
                       "mesh_count": len(meshes), "subject_candidates": subjects,
@@ -33,11 +33,13 @@ def main(blend, renders):
                                          ("artifact.empty_frame", "artifact.missing_frame", "artifact.mp4_present")},
                       "findings": [{"id": f.id, "frames": f.frames, "evidence": f.evidence}
                                    for f in report.findings if f.id in {"artifact.empty_frame", "artifact.sequence_check",
-                                                                        "artifact.mp4_present", "subject.camera_framing"}]},
-                     default=str))
+                                                                        "artifact.mp4_present", "subject.camera_framing"}]}
+    if output is not None:
+        output.write_text(json.dumps(evidence, indent=2, default=str), encoding="utf-8")
+    print(json.dumps(evidence, default=str))
 
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     arguments = sys.argv[sys.argv.index("--") + 1:]
-    main(Path(arguments[0]), Path(arguments[1]))
+    main(Path(arguments[0]), Path(arguments[1]), Path(arguments[2]) if len(arguments) > 2 else None)

@@ -55,7 +55,7 @@ def evaluate_case(case: EvaluationCase) -> CaseResult:
     expected = set(case.expected_findings)
     detection = (len(observed & expected), len(expected))
     high = {(f.id, frame) for f in case.report.findings if f.severity == "error"
-            for frame in f.frames if f.confidence > 0}
+            for frame in (f.frames or [0]) if f.confidence > 0}
     false_alarms = (len(high - expected), 1) if case.kind == "good" else (0, 0)
     observed_framing = {frame: f.evidence.get("framing") for f in case.report.findings
                         if f.id == "subject.camera_framing" for frame in f.frames}
@@ -87,7 +87,9 @@ def evaluate_case(case: EvaluationCase) -> CaseResult:
                        "sampled_frames": case.report.sampled_frames, "source_revision": case.report.source_revision})
 
 
-def summarize_cases(results: list[CaseResult]) -> EvaluationSummary:
+def summarize_cases(results: list[CaseResult], *, qualification: str = "smoke") -> EvaluationSummary:
+    if qualification not in {"release", "smoke"}:
+        raise ValueError("Unknown evaluation qualification")
     names = ("detection", "false_alarms", "framing", "repair_improvement", "preservation",
              "provider_control", "creative_review")
     totals = {name: tuple(sum(getattr(result, name)[i] for result in results) for i in (0, 1)) for name in names}
@@ -103,5 +105,9 @@ def summarize_cases(results: list[CaseResult]) -> EvaluationSummary:
              "creative_relevance": gate("creative_review", lambda n, d: d >= 10 and n / d >= .8)}
     if totals["false_alarms"][1] < 10:
         gates["false_alarms"] = "unverified"
+    if totals["creative_review"][1] < 10:
+        gates["creative_relevance"] = "unverified"
+    if qualification == "smoke":
+        gates = {name: "unverified" for name in gates}
     return EvaluationSummary(**totals, gates=gates,
                              unsupported={r.case_id: r.unsupported for r in results if r.unsupported})
