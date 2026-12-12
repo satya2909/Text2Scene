@@ -1,0 +1,1 @@
+"""Replaceable asset search providers."""

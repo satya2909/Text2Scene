@@ -8,16 +8,31 @@ import base64
 from pathlib import Path
 import tempfile
 import anyio
+from dataclasses import asdict
 
 from mcp.server.fastmcp import FastMCP, Image
 
 from .contracts import SCHEMA_VERSION
+from .asset_contracts import AssetSpec
+from .providers.polyhaven import API_CREDIT, API_CREDIT_URL, search_assets as search_polyhaven
 from .directions import validate_directions
 from .reference import ReferenceFrame, sample_reference, reference_duration
 from .rpc import MAX_REQUEST, MAX_RESPONSE, RPC_TIMEOUT
 
 
 server = FastMCP("SceneCheck")
+
+
+@server.tool()
+async def search_assets(subject: str, style: str, target_dimensions: list[float],
+                        intended_use: str | None = None, limit: int = 5) -> dict:
+    """Search public Poly Haven models. Search is read-only; review format and terms before import."""
+    spec = AssetSpec(subject, style, tuple(target_dimensions), intended_use)
+    candidates = await anyio.to_thread.run_sync(search_polyhaven, spec, limit)
+    return {"provider": "Poly Haven", "api_credit": API_CREDIT,
+            "api_credit_url": API_CREDIT_URL,
+            "asset_license_note": "Published Poly Haven assets are CC0; this API credit is a service-use condition.",
+            "candidates": [asdict(candidate) for candidate in candidates]}
 
 
 def _call_sync(operation, arguments):

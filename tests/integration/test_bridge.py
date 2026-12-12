@@ -132,6 +132,7 @@ async def check_companion(port, token):
         assert {tool.name for tool in (await session.list_tools()).tools} == {
             "get_status", "audit_scene", "get_report", "get_media", "preview_variations",
             "get_progress", "cancel_operation", "submit_directions", "compare_reference",
+            "search_assets",
         }
         assert "explore_scene" in {prompt.name for prompt in (await session.list_prompts()).prompts}
         response = await session.call_tool("get_status", {})
