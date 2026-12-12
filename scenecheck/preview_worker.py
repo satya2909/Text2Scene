@@ -23,6 +23,7 @@ from scenecheck.preview import PreviewBudget, digest_file, plan_digest, require_
 from scenecheck.asset_contracts import AssetSpec
 from scenecheck.asset_import import AssetLimits
 from scenecheck.providers.meshy import AssetFile
+from scenecheck.consent import AssetRightsReview
 
 
 def render(scene, frame, path, budget):
@@ -67,15 +68,22 @@ def work(root, request):
     bpy.context.window.scene = scene
     assets = {}
     for asset_id, item in request.get("assets", {}).items():
-        if type(item) is not dict or item.keys() != {"asset", "spec", "limits"}:
+        if type(item) is not dict or item.keys() != {"asset", "spec", "limits", "rights_review"}:
             raise ValueError("Invalid preview asset manifest")
         record = dict(item["asset"])
         record["path"] = Path(record["path"])
         asset = AssetFile(**record)
         spec = AssetSpec(**item["spec"])
         limits = AssetLimits(root, **item["limits"])
-        assets[asset_id] = (asset, spec, limits)
+        review = AssetRightsReview(**item["rights_review"]) if item["rights_review"] else None
+        assets[asset_id] = (asset, spec, limits, review)
+    before_images = set(bpy.data.images)
     changes = apply_edit_plan(scene, plan, assets)
+    for image in tuple(bpy.data.images):
+        if image not in before_images and image.source == "FILE":
+            image.pack()
+            if image.packed_file is None:
+                raise ValueError(f"Could not pack imported texture {image.name}")
     # Promoted bytes can be placed in any directory. Preserve resolved asset and output locations.
     bpy.ops.file.make_paths_absolute()
     for name, filepath in request["render_paths"].items():

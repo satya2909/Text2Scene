@@ -40,6 +40,22 @@ def check():
         else:
             raise AssertionError("Unreviewed rights were imported")
         assert not any("rejected" in collection.name for collection in bpy.data.collections)
+        bpy.ops.object.empty_add()
+        empty = bpy.context.object
+        bpy.ops.export_scene.gltf(filepath=str(root / "empty.glb"), export_format="GLB", use_selection=True)
+        bpy.data.objects.remove(empty, do_unlink=True)
+        empty_path = root / "empty.glb"
+        empty_asset = AssetFile(empty_path, hashlib.sha256(empty_path.read_bytes()).hexdigest(), "fixture", "empty", "empty", "CC0", 0, 0, "credits")
+        before_objects = set(bpy.data.objects)
+        before_collections = set(bpy.data.collections)
+        try:
+            import_asset(bpy.context.scene, empty_asset, AssetSpec("empty", "", (2, 2, 2)), limits)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Meshless asset was imported")
+        assert set(bpy.data.objects) == before_objects
+        assert set(bpy.data.collections) == before_collections
         imported = import_asset(bpy.context.scene, asset, AssetSpec("cube", "", (2, 2, 2)), limits)
         result = place_asset(bpy.context.scene, imported, Transform((0, 0, 0), (0, 0, 0), (1, 1, 1)))
         assert result.changes and imported.collection.name in bpy.data.collections

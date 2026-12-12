@@ -275,7 +275,7 @@ def _prepare(scene, action, animated, assets=None):
         if assets is None or action.target not in assets:
             raise ValueError("Asset placement requires a validated asset importer")
         from .asset_import import import_asset, place_asset
-        asset, spec, limits = assets[action.target]
+        asset, spec, limits, rights_review = assets[action.target]
         state = {"imported": None}
 
         def read():
@@ -292,7 +292,7 @@ def _prepare(scene, action, animated, assets=None):
                     bpy.data.collections.remove(imported.collection)
                     state["imported"] = None
             else:
-                imported = import_asset(scene, asset, spec, limits)
+                imported = import_asset(scene, asset, spec, limits, rights_review)
                 state["imported"] = imported
                 place_asset(scene, imported, value)
 

@@ -56,6 +56,7 @@ class PreviewRun:
     subjects: list[str] = field(default_factory=list)
     verification: dict | None = None
     assets: dict = field(default_factory=dict)
+    asset_reviews: tuple = ()
 
 
 _run: PreviewRun | None = None
@@ -213,7 +214,7 @@ def poll_child(run):
     try:
         if time.monotonic() - run.started >= run.budget.timeout_seconds:
             raise ValueError("Preview timeout")
-        if sum(p.stat().st_size for p in run.root.iterdir() if p.is_file()) > run.budget.max_bytes:
+        if sum(p.stat().st_size for p in run.root.rglob("*") if p.is_file()) > run.budget.max_bytes:
             raise ValueError("Preview storage limit exceeded")
         code = run.child.poll()
         if code is None:
@@ -313,41 +314,60 @@ def preview_variations(plans: list[EditPlan], frames: list[int], budget: Preview
     _run = run
     try:
         if assets:
-            from .asset_import import AssetLimits, validate_asset_file, _gltf_document, _contained
+            from .asset_import import AssetLimits, validate_asset_file, _contained
             from .providers.meshy import AssetFile
             from .asset_contracts import AssetSpec
-            from urllib.parse import unquote, urlparse
+            from .consent import AssetRightsReview
+            reviews = []
             for asset_id, item in assets.items():
-                if (type(asset_id) is not str or type(item) is not tuple or len(item) != 3
+                if (type(asset_id) is not str or type(item) is not tuple or len(item) not in (3, 4)
                         or type(item[0]) is not AssetFile or type(item[1]) is not AssetSpec or type(item[2]) is not AssetLimits):
                     raise ValueError("Invalid preview asset input")
-                asset, spec, limits = item
+                asset, spec, limits = item[:3]
+                review = (item[3] if len(item) == 4 else
+                          consent.current_asset_rights_review(asset.sha256, spec.intended_use, asset.usage_terms))
                 checked = validate_asset_file(asset.path, limits)
                 if not checked.valid or checked.sha256 != asset.sha256:
                     raise ValueError(checked.reason if not checked.valid else "Asset hash mismatch")
+                if review is not None:
+                    if not consent.authorize_asset_rights(review, grant.run_id, asset.sha256,
+                                                           spec.intended_use, asset.usage_terms):
+                        raise ValueError("Asset rights review is missing or changed")
+                    reviews.append(review)
                 folder = root / f"asset-{len(run.assets)}"
                 folder.mkdir()
                 destination = folder / ("asset" + asset.path.suffix.lower())
-                with asset.path.open("rb") as source, destination.open("xb") as target:
-                    shutil.copyfileobj(source, target, length=1024 * 1024)
+                remaining = limits.max_bytes
+                def bounded_copy(source_path, target_path, expected):
+                    nonlocal remaining
+                    digest = hashlib.sha256()
+                    with source_path.open("rb") as source, target_path.open("xb") as target:
+                        while chunk := source.read(min(1024 * 1024, remaining + 1)):
+                            remaining -= len(chunk)
+                            if remaining < 0:
+                                raise ValueError("Asset changed or exceeded byte limit during staging")
+                            digest.update(chunk)
+                            target.write(chunk)
+                    if digest.hexdigest() != expected:
+                        raise ValueError("Asset changed during staging")
+                bounded_copy(asset.path, destination, asset.sha256)
                 if digest_file(destination) != asset.sha256:
                     raise ValueError("Asset changed during staging")
-                if destination.suffix == ".gltf":
-                    document = _gltf_document(asset.path, asset.path.read_bytes())
-                    for entry in [*document.get("buffers", []), *document.get("images", [])]:
-                        uri = entry.get("uri")
-                        if uri and not uri.startswith("data:"):
-                            relative = Path(unquote(urlparse(uri).path))
-                            original = _contained(asset.path.parent / relative, limits.run_directory)
-                            staged = folder / relative
-                            staged.parent.mkdir(parents=True, exist_ok=True)
-                            if not staged.exists():
-                                shutil.copyfile(original, staged)
+                for name, expected in checked.dependencies:
+                    relative = Path(name)
+                    original = _contained(asset.path.parent / relative, limits.run_directory)
+                    staged = folder / relative
+                    staged.parent.mkdir(parents=True, exist_ok=True)
+                    bounded_copy(original, staged, expected)
                 record = asdict(asset)
                 record["path"] = str(destination)
                 run.assets[asset_id] = {"asset": record, "spec": asdict(spec),
                                         "limits": {"max_bytes": limits.max_bytes, "max_polygons": limits.max_polygons,
-                                                   "max_dimension": limits.max_dimension}}
+                                                   "max_dimension": limits.max_dimension},
+                                        "rights_review": asdict(review) if review else None}
+            run.asset_reviews = tuple(reviews)
+            if sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) > budget.max_bytes:
+                raise ValueError("Preview storage limit exceeded")
         require_safe_snapshot()
         if bpy.app.handlers.frame_change_pre or bpy.app.handlers.frame_change_post:
             raise ValueError("Preview unavailable while live frame-change handlers are registered")
@@ -377,6 +397,8 @@ def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> dict:
     item = next((v for v in run.variations[1:] if v["plan_digest"] == grant.plan_digest), None)
     if item is None or not consent.authorize_save(grant, run_id, item["plan_digest"], str(destination)):
         raise ValueError("Exact plan and destination approval required")
+    if grant.asset_review_digests != tuple(sorted(r.decision_id for r in run.asset_reviews)):
+        raise ValueError("Save approval must include exact asset rights reviews")
     require_new_output(destination)
     if destination.resolve().is_relative_to(run.root) or (run.source_path and destination.resolve() == Path(run.source_path).resolve()):
         raise ValueError("Choose a new permanent destination")

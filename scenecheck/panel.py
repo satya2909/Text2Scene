@@ -359,6 +359,40 @@ class SCENECHECK_OT_cancel(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class SCENECHECK_OT_review_asset_rights(bpy.types.Operator):
+    """Record the terms the user reviewed for exact asset bytes and intended use."""
+
+    bl_idname = "scenecheck.review_asset_rights"
+    bl_label = "Review Asset Terms"
+
+    file_sha256: StringProperty(name="Asset SHA-256", options={"SKIP_SAVE"})
+    intended_use: StringProperty(name="Intended use", options={"SKIP_SAVE"})
+    usage_terms: StringProperty(name="Full usage terms", options={"SKIP_SAVE"})
+    attribution: StringProperty(name="Required attribution", options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene is not None and consent.current_run() is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=640)
+
+    def draw(self, context):
+        for name in ("file_sha256", "intended_use", "usage_terms", "attribution"):
+            self.layout.prop(self, name)
+        self.layout.label(text="Approval applies only to these bytes, terms, and intended use.")
+
+    def execute(self, context):
+        try:
+            consent.approve_asset_rights(consent.current_run().run_id, self.file_sha256,
+                                         self.intended_use, self.usage_terms, self.attribution)
+        except ValueError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Asset terms recorded for this run")
+        return {"FINISHED"}
+
+
 class SCENECHECK_OT_save_copy(bpy.types.Operator):
     bl_idname = "scenecheck.save_copy"
     bl_label = "Approve and Save Reviewed Copy"
@@ -378,6 +412,10 @@ class SCENECHECK_OT_save_copy(bpy.types.Operator):
             for action in run.plans[self.index]["actions"]:
                 for line in wrap(json.dumps(action, ensure_ascii=False), width=75):
                     self.layout.label(text=line)
+            for review in run.asset_reviews:
+                self.layout.label(text=f"Asset SHA-256: {review.file_sha256}")
+                for line in wrap(f"Use: {review.intended_use}; terms: {review.usage_terms}; attribution: {review.attribution}", width=75):
+                    self.layout.label(text=line)
             self.layout.prop(self, "destination")
 
     def execute(self, context):
@@ -387,7 +425,7 @@ class SCENECHECK_OT_save_copy(bpy.types.Operator):
             self.report({"ERROR"}, "Reviewed variation expired.")
             return {"CANCELLED"}
         try:
-            grant = consent.approve_save(run.run_id, self.digest, bpy.path.abspath(self.destination))
+            grant = consent.approve_save(run.run_id, self.digest, bpy.path.abspath(self.destination), run.asset_reviews)
             result = preview.save_approved_copy(run.run_id, grant)
         except (ValueError, RuntimeError, OSError) as error:
             self.report({"ERROR"}, str(error))
@@ -555,6 +593,7 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
                 else:
                     generation.label(text="Estimate an asset with the connected assistant first.")
                 generation.operator(SCENECHECK_OT_authorize_asset_download.bl_idname)
+                generation.operator(SCENECHECK_OT_review_asset_rights.bl_idname)
             if active:
                 layout.operator(SCENECHECK_OT_end_run.bl_idname)
         if error := get_bridge_error():
@@ -609,7 +648,8 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
 _CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_authorize_asset_search,
             SCENECHECK_OT_approve_generation, SCENECHECK_OT_authorize_asset_download,
             SCENECHECK_OT_end_run, SCENECHECK_OT_copy_connection,
-            SCENECHECK_OT_local_preview, SCENECHECK_OT_cancel, SCENECHECK_OT_save_copy, SCENECHECK_OT_share_preview,
+            SCENECHECK_OT_local_preview, SCENECHECK_OT_cancel, SCENECHECK_OT_review_asset_rights,
+            SCENECHECK_OT_save_copy, SCENECHECK_OT_share_preview,
             SCENECHECK_OT_export_report, SCENECHECK_PT_audit)
 
 

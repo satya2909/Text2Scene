@@ -32,6 +32,18 @@ class SaveGrant:
     run_id: str
     plan_digest: str
     destination: str
+    asset_review_digests: tuple[str, ...] = ()
+    reviewed_assets: tuple["AssetRightsReview", ...] = ()
+
+
+@dataclass(frozen=True)
+class AssetRightsReview:
+    run_id: str
+    file_sha256: str
+    intended_use: str
+    usage_terms: str
+    attribution: str
+    decision_id: str
 
 
 @dataclass(frozen=True)
@@ -46,6 +58,7 @@ class GenerationGrant:
 
 _active: RunGrant | None = None
 _save: SaveGrant | None = None
+_asset_reviews: dict[str, AssetRightsReview] = {}
 _preview_names: set[str] = set()
 _media: dict[str, tuple[str, bytes]] = {}
 _generation: dict[str, GenerationGrant] = {}
@@ -58,6 +71,7 @@ def end_run() -> None:
     global _active, _save, _run_budget
     _active = _save = None
     _media.clear()
+    _asset_reviews.clear()
     _preview_names.clear()
     _generation.clear()
     _reserved.clear()
@@ -171,7 +185,39 @@ def read_media(grant: RunGrant, run_id: str, name: str) -> tuple[str, bytes] | N
     return None
 
 
-def approve_save(run_id: str, plan_digest: str, destination: str) -> SaveGrant:
+def approve_asset_rights(run_id: str, file_sha256: str, intended_use: str,
+                         usage_terms: str, attribution: str) -> AssetRightsReview:
+    """Record an explicit Blender-side inclusion decision for exact file bytes and use."""
+    if _active is None or run_id != _active.run_id:
+        raise ValueError("Run expired")
+    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+        raise ValueError("Expected asset SHA-256")
+    if not intended_use.strip() or not usage_terms.strip() or len(intended_use) > 500 or len(usage_terms) > 2000 or len(attribution) > 2000:
+        raise ValueError("Review needs intended use and full terms")
+    review = AssetRightsReview(run_id, file_sha256, intended_use, usage_terms, attribution, secrets.token_urlsafe(24))
+    _asset_reviews[review.decision_id] = review
+    return review
+
+
+def authorize_asset_rights(review: AssetRightsReview, run_id: str, file_sha256: str,
+                           intended_use: str, usage_terms: str) -> bool:
+    return (type(review) is AssetRightsReview and _asset_reviews.get(review.decision_id) is review
+            and _active is not None and review.run_id == run_id == _active.run_id
+            and review.file_sha256 == file_sha256 and review.intended_use == intended_use
+            and review.usage_terms == usage_terms)
+
+
+def current_asset_rights_review(file_sha256: str, intended_use: str,
+                                usage_terms: str) -> AssetRightsReview | None:
+    if _active is None:
+        return None
+    return next((review for review in reversed(tuple(_asset_reviews.values()))
+                 if authorize_asset_rights(review, _active.run_id, file_sha256,
+                                           intended_use, usage_terms)), None)
+
+
+def approve_save(run_id: str, plan_digest: str, destination: str,
+                 asset_reviews: tuple[AssetRightsReview, ...] = ()) -> SaveGrant:
     """Issue a local approval for the SHA-256 of the reviewed plan and absolute copy path."""
     global _save
     if _active is None or run_id != _active.run_id:
@@ -181,7 +227,11 @@ def approve_save(run_id: str, plan_digest: str, destination: str) -> SaveGrant:
     path = Path(destination)
     if not path.is_absolute() or path.suffix.lower() != ".blend":
         raise ValueError("Choose an absolute .blend destination.")
-    _save = SaveGrant(run_id, plan_digest, str(path.resolve()))
+    if any(type(review) is not AssetRightsReview or _asset_reviews.get(review.decision_id) is not review
+           or review.run_id != run_id for review in asset_reviews):
+        raise ValueError("Asset rights review is missing or stale")
+    _save = SaveGrant(run_id, plan_digest, str(path.resolve()),
+                      tuple(sorted(r.decision_id for r in asset_reviews)), asset_reviews)
     return _save
 
 

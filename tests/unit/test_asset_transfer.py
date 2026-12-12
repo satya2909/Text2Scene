@@ -54,3 +54,51 @@ def test_gltf_validation_rejects_missing_texture_and_nonfinite_bounds(tmp_path):
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert "Non-finite" in validate_asset_file(path, AssetLimits(root)).reason
     assert not validate_asset_file(tmp_path / "outside.gltf", AssetLimits(root)).valid
+
+
+def test_decoded_geometry_rejects_nonfinite_and_malformed_layout(tmp_path):
+    import base64
+    import json
+    import struct
+    raw = struct.pack("<9f", 0, 0, 0, 1, 0, 0, float("nan"), 1, 0)
+    document = {"asset": {"version": "2.0"},
+                "buffers": [{"uri": "data:application/octet-stream;base64," + base64.b64encode(raw).decode(), "byteLength": len(raw)}],
+                "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(raw)}],
+                "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}]}
+    path = tmp_path / "mesh.gltf"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert "decoded bounds" in validate_asset_file(path, AssetLimits(tmp_path)).reason
+    document["accessors"][0]["count"] = 4
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert "layout" in validate_asset_file(path, AssetLimits(tmp_path)).reason
+
+
+def test_glb_external_dependency_is_reported(tmp_path):
+    import json
+    import struct
+    image = tmp_path / "color.png"
+    image.write_bytes(b"texture bytes")
+    payload = json.dumps({"asset": {"version": "2.0"}, "images": [{"uri": "color.png"}]}).encode()
+    payload += b" " * (-len(payload) % 4)
+    glb = b"glTF" + struct.pack("<II", 2, 20 + len(payload)) + struct.pack("<II", len(payload), 0x4E4F534A) + payload
+    path = tmp_path / "mesh.glb"
+    path.write_bytes(glb)
+    result = validate_asset_file(path, AssetLimits(tmp_path))
+    assert result.valid, result.reason
+    assert result.dependencies[0][0] == "color.png"
+
+
+def test_asset_rights_review_binds_hash_terms_and_use():
+    from scenecheck import consent
+    active = consent.begin_run("local", [])
+    try:
+        digest = "a" * 64
+        review = consent.approve_asset_rights(active.run_id, digest, "local exhibit", "Reviewed license", "Artist credit")
+        assert consent.authorize_asset_rights(review, active.run_id, digest, "local exhibit", "Reviewed license")
+        assert not consent.authorize_asset_rights(review, active.run_id, "b" * 64, "local exhibit", "Reviewed license")
+        assert not consent.authorize_asset_rights(review, active.run_id, digest, "commercial ad", "Reviewed license")
+        assert not consent.authorize_asset_rights(review, active.run_id, digest, "local exhibit", "changed terms")
+    finally:
+        consent.end_run()
+    assert not consent.authorize_asset_rights(review, active.run_id, digest, "local exhibit", "Reviewed license")
