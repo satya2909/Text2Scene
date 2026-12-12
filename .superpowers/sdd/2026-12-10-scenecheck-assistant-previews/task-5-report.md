@@ -33,3 +33,22 @@ Base: `d02acf06be72f07e08aff269a4c1805f963daf93` on `codex/scenecheck-build`.
 - `compare_reference` can return only previously approved reference media and previously shared scene PNGs. It does not automatically share preview frames; Blender review remains a separate user action.
 - FFmpeg samples the closest probed source frames and uses bounded decoding. Complex or malformed videos can fail with an explicit error.
 - Asset sourcing and placement remain outside this milestone. An asset gap is reported as unresolved by a lighting or camera preview.
+
+## Fix round 1 — MCP images and distinct previews
+
+Base: `24947dc0ac59b480bce3cb5d32b2dc702c1b0e1e`.
+
+- The pinned `mcp==1.9.1` FastMCP converts its `Image` wrapper to `ImageContent`. `get_media` now returns an image content item for approved image media; `compare_reference` returns one metadata text item followed by reference and scene image content items. Metadata uses `content_index` to bind each timecode to its image. Approved MP4 delivery remains encoded text because MCP has no video content type in this SDK.
+- The first two directions now require different validated typed edit plans. Identical plans are rejected with guidance to change a supported edit value or target before any preview request reaches Blender.
+- `explore_scene` now asks for reviewed and shared scene frames before reference comparison. The FFprobe/FFmpeg `capture_output` memory-bound minor remains deferred.
+
+| Command | Result |
+| --- | --- |
+| `python -m pytest tests/unit/test_directions.py tests/integration/test_assistant_flow.py -q` (RED) | 3 failures: duplicate plans accepted by validation, duplicate preview request sent, and direct FastMCP output lacked `ImageContent`. |
+| Same command (GREEN) | 12 passed. |
+| `python -m pytest tests/integration/test_hosted_gate.py tests/integration/test_bridge.py -q` | 4 passed in 108.91s. Real `ClientSession` received one `ImageContent` for Blender-approved hosted media and received `consent_required` after switching to local mode; bridge tests denied image/reference tools after revocation. |
+| `python -m pytest tests/unit tests/integration -q` | 93 passed in 67.37s. |
+| `python -m pytest tests/unit/test_reference.py tests/unit/test_directions.py tests/integration/test_assistant_flow.py -v` | 15 passed in 3.82s. |
+| `$blender='C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'; $tests=@('test_inventory.py','test_audit.py','test_visibility.py','test_edit_actions.py','test_preview_copy.py','test_panel.py'); foreach($test in $tests){ & $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python "tests/blender/$test"; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }}` | All six scripts passed; preview copy test again made three copies and nine PNGs with preserved source hash. |
+
+Host pytest exited 0 despite a `pyreadline3` interpreter shutdown warning. Busyfox source/media were not accessed in this fix round; the prior local acceptance remains recorded above.

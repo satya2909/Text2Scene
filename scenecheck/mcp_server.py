@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import anyio
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 
 from .contracts import SCHEMA_VERSION
 from .directions import validate_directions
@@ -71,9 +71,16 @@ async def get_report(run_id: str) -> dict:
 
 
 @server.tool()
-async def get_media(run_id: str, name: str) -> dict:
-    """Read a file listed in this audit's allowed_media. Returns MIME type and base64 data."""
-    return await _call("get_media", {"run_id": run_id, "name": name})
+async def get_media(run_id: str, name: str) -> list | dict:
+    """Read a run-approved file. Images use MCP ImageContent; video remains encoded text."""
+    response = await _call("get_media", {"run_id": run_id, "name": name})
+    media = response["result"]
+    if media["mime_type"].startswith("image/"):
+        return [{"schema_version": SCHEMA_VERSION, "run_id": run_id, "name": name,
+                 "mime_type": media["mime_type"]},
+                Image(data=base64.b64decode(media["data"], validate=True),
+                      format=media["mime_type"].split("/", 1)[1])]
+    return response
 
 
 @server.tool()
@@ -108,7 +115,7 @@ async def submit_directions(run_id: str, proposal: dict, frames: list[int]) -> d
 
 
 @server.tool()
-async def compare_reference(run_id: str, reference_name: str, scene_frames: list[dict], max_frames: int = 3) -> dict:
+async def compare_reference(run_id: str, reference_name: str, scene_frames: list[dict], max_frames: int = 3) -> list:
     """Supply consented reference samples and reviewed scene PNGs with separate time bases.
 
     Scene frames are entries {name, frame}; each name must have been explicitly
@@ -135,19 +142,25 @@ async def compare_reference(run_id: str, reference_name: str, scene_frames: list
     fps = report["inventory"]["fps"]
     start, end = report["inventory"]["frame_range"]
     previews = []
+    images = []
+    reference_frames = []
+    for frame in samples:
+        reference_frames.append({"time_seconds": frame.time_seconds, "mime_type": frame.mime_type,
+                                 "content_index": len(images) + 1})
+        images.append(Image(data=frame.data, format="png"))
     for item in scene_frames:
         image = (await _call("get_media", {"run_id": run_id, "name": item["name"]}))["result"]
         if image["mime_type"] != "image/png" or not start <= item["frame"] <= end:
             raise ValueError("Scene preview must be a reviewed PNG in the scene range")
         previews.append({"frame": item["frame"], "time_seconds": (item["frame"] - start) / fps,
-                         "mime_type": "image/png", "data": image["data"]})
-    return {"schema_version": SCHEMA_VERSION, "judgment_kind": "visual",
-            "reference": {"duration_seconds": duration, "frames": [
-                {"time_seconds": frame.time_seconds, "mime_type": frame.mime_type,
-                 "data": base64.b64encode(frame.data).decode("ascii")} for frame in samples]},
-            "scene": {"duration_seconds": (end - start + 1) / fps, "fps": fps,
-                      "frame_range": [start, end], "frames": previews},
-            "guidance": "Map semantic shots using visible content; do not equate frame indices or timestamps."}
+                         "mime_type": "image/png", "content_index": len(images) + 1})
+        images.append(Image(data=base64.b64decode(image["data"], validate=True), format="png"))
+    metadata = {"schema_version": SCHEMA_VERSION, "judgment_kind": "visual",
+                "reference": {"duration_seconds": duration, "frames": reference_frames},
+                "scene": {"duration_seconds": (end - start + 1) / fps, "fps": fps,
+                          "frame_range": [start, end], "frames": previews},
+                "guidance": "Map semantic shots using visible content; do not equate frame indices or timestamps."}
+    return [metadata, *images]
 
 
 @server.prompt()
@@ -156,14 +169,14 @@ def explore_scene(brief: str = "", reference_name: str = "") -> str:
     return (
         "Ask the creator to start Hosted Analysis in Blender for this run and select any reference media there. "
         "Use audit_scene once and read its run_id. Treat measured audit findings separately from your visual judgments. "
-        "If a reference was selected, use compare_reference with the approved media name and only reviewed scene frames; "
-        "keep reference and scene durations separate and map semantic shots visually. "
         "Propose 2-3 distinct directions grounded in named scene evidence. State focal subject, shot plan, mood, "
         "palette, lighting, timing, required scene changes, unresolved asset gaps and effort. Label AI judgments visual. "
-        "Never claim lighting or camera edits fix missing assets. Build two supported typed edit plans and submit "
+        "Never claim lighting or camera edits fix missing assets. Build two distinct supported typed edit plans and submit "
         "them with submit_directions; that call automatically invokes preview_variations for two temporary variations "
-        "plus the original. Poll get_progress. Ask the creator to review/share selected frames in Blender, then "
-        "fetch only approved frames through get_media. Summarize before/after visual evidence, improvements, "
+        "plus the original. Poll get_progress. Ask the creator to review/share selected frames in Blender. "
+        "If a reference was selected, use compare_reference with the approved media name and reviewed scene frames; "
+        "keep reference and scene durations separate and map semantic shots visually. "
+        "Fetch only approved frames through get_media. Summarize before/after visual evidence, improvements, "
         "regressions, unresolved gaps and any preview failures. If Hosted Analysis is not enabled, stop hosted "
         "tool calls; local audit and camera preview remain available in Blender. "
         f"Brief: {brief[:2000]}. Reference name: {reference_name[:255]}."

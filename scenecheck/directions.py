@@ -65,4 +65,6 @@ def validate_directions(raw: dict) -> list[ArtDirection]:
         directions.append(ArtDirection(**{key: item[key] for key in _TEXT},
                                        **{key: tuple(item[key]) for key in _LIST},
                                        preview_plan=plan))
+    if directions[0].preview_plan == directions[1].preview_plan:
+        raise ValueError("The first two directions need distinct typed preview plans; change a supported edit value or target")
     return directions

@@ -129,6 +129,11 @@ async def check_companion(port, token):
         assert json.loads(response.content[0].text)["result"]["ready"]
         refused = await session.call_tool("audit_scene", {"subject_names": [], "frame_limit": 1})
         assert refused.isError and "consent_required" in refused.content[0].text
+        for tool, arguments in (("get_media", {"run_id": "local", "name": "v0-1.png"}),
+                                ("compare_reference", {"run_id": "local", "reference_name": "reference.mp4",
+                                                       "scene_frames": []})):
+            denied = await session.call_tool(tool, arguments)
+            assert denied.isError and "consent_required" in denied.content[0].text
 
 
 async def check_companion_concurrency(port, token):

@@ -4,12 +4,13 @@ from scenecheck.directions import validate_directions
 
 
 def direction(name="Warm focus"):
+    lens = 45 if name == "Warm focus" else 50
     return {"name": name, "focal_subject": "Cube", "shot_plan": "Keep Cube centered",
             "mood": "calm", "palette": "amber", "lighting": "warm key", "timing": "hold opening",
             "required_scene_changes": ["adjust key light"], "asset_gaps": ["forest backdrop"],
             "estimated_effort": "small", "scene_evidence": ["Cube in inventory at frame 1"],
             "preview_plan": {"schema_version": 1, "actions": [
-                {"type": "camera", "target": "Camera", "property": "lens", "value": 45}]},
+                {"type": "camera", "target": "Camera", "property": "lens", "value": lens}]},
             "judgment_kind": "visual"}
 
 
@@ -37,3 +38,10 @@ def test_model_judgment_cannot_be_measured():
     item["judgment_kind"] = "measured"
     with pytest.raises(ValueError, match="visual"):
         validate_directions({"schema_version": 1, "directions": [item, direction("Other")]})
+
+
+def test_duplicate_typed_plans_rejected_despite_distinct_prose():
+    first, second = direction(), direction("Cool focus")
+    second["preview_plan"] = first["preview_plan"]
+    with pytest.raises(ValueError, match="distinct.*preview plans"):
+        validate_directions({"schema_version": 1, "directions": [first, second]})

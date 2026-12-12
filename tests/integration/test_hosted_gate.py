@@ -1,8 +1,10 @@
 """Exercise the Blender-side gate through the same endpoint used by the stdio tools."""
 
 from concurrent.futures import ThreadPoolExecutor
+import asyncio
 import base64
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -103,6 +105,7 @@ def test_hosted_gate(tmp_path):
         run = response["result"]["run_id"]
         assert response["allowed_media"] == ["chosen.png"]
         assert base64.b64decode(request("get_media", run_id=run, name="chosen.png")["result"]["data"]) == private
+        asyncio.run(check_companion_media(port, token, run, private, allowed=True))
         assert request("get_media", run_id=run, name="../unlisted.png") == denied
         assert request("get_media", run_id="other", name="chosen.png") == denied
         plan = {"schema_version": 1, "actions": [
@@ -116,6 +119,7 @@ def test_hosted_gate(tmp_path):
         (tmp_path / "audited").unlink()
         action("local", "audited")
         assert request("get_media", run_id=run, name="chosen.png") == denied
+        asyncio.run(check_companion_media(port, token, run, private, allowed=False))
         assert request("get_report", run_id=run) == denied
         (tmp_path / "granted").unlink()
         action("hosted", "granted")
@@ -131,6 +135,24 @@ def test_hosted_gate(tmp_path):
             proc.kill()
             proc.wait()
     assert proc.returncode == 0, proc.stdout.read()
+
+
+async def check_companion_media(port, token, run_id, expected, allowed):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from mcp.types import ImageContent
+
+    server = StdioServerParameters(command=sys.executable, args=["-m", "scenecheck.mcp_server"],
+                                   env={**os.environ, "SCENECHECK_PORT": str(port), "SCENECHECK_TOKEN": token})
+    async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as session:
+        await session.initialize()
+        result = await session.call_tool("get_media", {"run_id": run_id, "name": "chosen.png"})
+        if allowed:
+            images = [item for item in result.content if isinstance(item, ImageContent)]
+            assert not result.isError and len(images) == 1
+            assert base64.b64decode(images[0].data) == expected
+        else:
+            assert result.isError and "consent_required" in result.content[0].text
 
 
 if __name__ == "__main__":
