@@ -141,7 +141,9 @@ async def check_companion(port, token):
         assert refused.isError and "consent_required" in refused.content[0].text
         for tool, arguments in (("get_media", {"run_id": "local", "name": "v0-1.png"}),
                                 ("compare_reference", {"run_id": "local", "reference_name": "reference.mp4",
-                                                       "scene_frames": []})):
+                                                       "scene_frames": []}),
+                                ("search_assets", {"subject": "rock", "style": "realistic",
+                                                   "target_dimensions": [1, 1, 1]})):
             denied = await session.call_tool(tool, arguments)
             assert denied.isError and "consent_required" in denied.content[0].text
 

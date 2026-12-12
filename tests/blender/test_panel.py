@@ -26,6 +26,28 @@ def check_panel():
         assert setup["command"] == "scenecheck-mcp"
         assert setup["env"] == {"SCENECHECK_PORT": str(bridge.port), "SCENECHECK_TOKEN": bridge.token}
         assert not bpy.ops.scenecheck.export_report.poll()
+        assert not bpy.ops.scenecheck.authorize_asset_search.poll()
+
+        class LayoutStub:
+            labels = []
+            operators = []
+
+            def label(self, text="", **kwargs):
+                self.labels.append(text)
+
+            def operator(self, name, **kwargs):
+                self.operators.append(name)
+                return SimpleNamespace()
+
+            def box(self):
+                return self
+
+        bridge.begin_run("hosted", [])
+        layout = LayoutStub()
+        scenecheck.panel.SCENECHECK_PT_audit.draw(SimpleNamespace(layout=layout), bpy.context)
+        assert "Powered by Poly Haven" in layout.labels
+        assert "scenecheck.authorize_asset_search" in layout.operators
+        bridge.revoke()
 
         scene = bpy.context.scene
         scene.frame_start, scene.frame_end = 1, 3
@@ -42,6 +64,10 @@ def check_panel():
         with TemporaryDirectory() as directory:
             root = Path(directory)
             assert bpy.ops.scenecheck.audit(frame_limit=2, use_selected_subjects=False) == {"FINISHED"}
+            assert bpy.ops.scenecheck.authorize_asset_search.poll()
+            assert bpy.ops.scenecheck.authorize_asset_search(subject="mossy rock") == {"FINISHED"}
+            assert bridge._asset_search_subject == "mossy rock"
+            assert scenecheck.panel.API_CREDIT == "Powered by Poly Haven"
             assert not bpy.data.filepath
             assert bpy.data.is_dirty == dirty
             assert (scene.frame_current, scene.frame_subframe, scene.camera, cube.location.x) == (2, 0.25, camera, 7)

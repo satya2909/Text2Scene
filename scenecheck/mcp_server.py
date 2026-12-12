@@ -14,7 +14,7 @@ from mcp.server.fastmcp import FastMCP, Image
 
 from .contracts import SCHEMA_VERSION
 from .asset_contracts import AssetSpec
-from .providers.polyhaven import API_CREDIT, API_CREDIT_URL, search_assets as search_polyhaven
+from .providers.polyhaven import API_CREDIT, API_CREDIT_URL, MAX_RESULTS, search_assets as search_polyhaven
 from .directions import validate_directions
 from .reference import ReferenceFrame, sample_reference, reference_duration
 from .rpc import MAX_REQUEST, MAX_RESPONSE, RPC_TIMEOUT
@@ -28,6 +28,9 @@ async def search_assets(subject: str, style: str, target_dimensions: list[float]
                         intended_use: str | None = None, limit: int = 5) -> dict:
     """Search public Poly Haven models. Search is read-only; review format and terms before import."""
     spec = AssetSpec(subject, style, tuple(target_dimensions), intended_use)
+    if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
+        raise ValueError(f"limit must be 1-{MAX_RESULTS}")
+    await _call("consume_asset_search", {"subject": spec.subject})
     candidates = await anyio.to_thread.run_sync(search_polyhaven, spec, limit)
     return {"provider": "Poly Haven", "api_credit": API_CREDIT,
             "api_credit_url": API_CREDIT_URL,

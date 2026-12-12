@@ -25,6 +25,16 @@ class AssetSpec:
 
 
 @dataclass(frozen=True)
+class AssetRights:
+    """Provider-verified rights for inclusion in a saved scene copy."""
+
+    allows_commercial: bool
+    allows_redistribution: bool
+    requires_attribution: bool
+    attribution_text: str = ""
+
+
+@dataclass(frozen=True)
 class AssetCandidate:
     provider: str
     asset_id: str
@@ -39,22 +49,23 @@ class AssetCandidate:
     ranking_reason: str = ""
     eligibility: str = "unresolved_terms"
     source_rank: int = 0
+    rights: AssetRights | None = None
 
 
 def eligibility_state(candidate: AssetCandidate, intended_use: str | None) -> str:
-    terms = (candidate.usage_terms or "").strip().lower()
-    if terms in {"cc0", "cc0 1.0", "creative commons zero 1.0"}:
-        return "eligible"
-    if not terms:
+    rights = candidate.rights
+    if not candidate.usage_terms or not candidate.usage_terms.strip() or rights is None:
         return "unresolved_terms"
-    if ("commercial" in intended_use.lower() if intended_use else False) and any(
-        marker in terms for marker in ("non-commercial", "noncommercial", "personal use only")
-    ):
+    if not rights.allows_redistribution:
         return "incompatible_terms"
-    if not intended_use or not intended_use.strip():
+    if rights.requires_attribution and (not rights.attribution_text.strip()
+                                         or rights.attribution_text.strip() != candidate.attribution_requirements.strip()):
+        return "unresolved_terms"
+    if not rights.allows_commercial and (not intended_use or not intended_use.strip()):
         return "unresolved_use"
-    # A non-CC0 license needs a source-specific policy review. Search never grants reuse.
-    return "unresolved_terms"
+    if not rights.allows_commercial and "commercial" in intended_use.lower():
+        return "incompatible_terms"
+    return "eligible"
 
 
 def eligible(candidate: AssetCandidate, intended_use: str | None) -> bool:
@@ -81,7 +92,7 @@ def rank_candidates(candidates: list[AssetCandidate], spec: AssetSpec) -> list[A
         style_match = bool(style_words and any(word in (
             candidate.style + " " + candidate.name + " " + candidate.description
         ).lower() for word in style_words))
-        reason = ("Clear CC0 terms" if state == "eligible" else "Terms or use need review")
+        reason = ("Clear compatible terms" if state == "eligible" else "Terms or use need review")
         reason += "; style matches" if style_match else "; style not confirmed"
         reason += "; size compared with target" if candidate.dimensions else "; size unverified"
         reason += f"; source search rank {candidate.source_rank + 1}"

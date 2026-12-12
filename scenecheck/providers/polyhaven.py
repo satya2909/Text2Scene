@@ -5,7 +5,7 @@ import json
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from ..asset_contracts import AssetCandidate, AssetSpec, rank_candidates
+from ..asset_contracts import AssetCandidate, AssetRights, AssetSpec, rank_candidates
 
 
 API = "https://api.polyhaven.com"
@@ -64,7 +64,8 @@ class PolyHavenProvider:
                 usage_terms=terms, attribution_requirements="None for the asset" if terms else "Unresolved",
                 format="unverified", style=style, description=str(metadata.get("description") or ""),
                 dimensions=tuple(value / 1000 for value in dimensions) if dimensions else None,
-                source_rank=index))
+                source_rank=index,
+                rights=AssetRights(True, True, False) if terms else None))
         return rank_candidates(candidates, spec)[:limit]
 
 

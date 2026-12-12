@@ -15,6 +15,7 @@ from . import audit_job, preview
 from .edit_plan import parse_edit_plan
 from . import consent, get_bridge, get_bridge_error
 from .contracts import report_to_json
+from .providers.polyhaven import API_CREDIT
 
 
 _latest = None
@@ -149,6 +150,37 @@ class SCENECHECK_OT_hosted_run(bpy.types.Operator):
         try:
             get_bridge().begin_run("hosted", media)
         except (ValueError, OSError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_authorize_asset_search(bpy.types.Operator):
+    """Approve one exact public search query for this Blender run"""
+
+    bl_idname = "scenecheck.authorize_asset_search"
+    bl_label = "Allow One Asset Search"
+
+    subject: StringProperty(name="Search subject", options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        bridge = get_bridge()
+        return context.scene is not None and bridge is not None and bridge.current_grant(context.scene.session_uid) is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=440)
+
+    def draw(self, context):
+        self.layout.label(text="Send this search subject to Poly Haven's public API?")
+        self.layout.label(text="One query, one use; no scene file or media is sent.")
+        self.layout.label(text=API_CREDIT)
+        self.layout.prop(self, "subject")
+
+    def execute(self, context):
+        try:
+            get_bridge().authorize_asset_search(self.subject)
+        except (AttributeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         return {"FINISHED"}
@@ -424,6 +456,11 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
             else:
                 layout.label(text="Hosted analysis enabled" if grant and grant.mode == "hosted" else "Local only")
             layout.operator(SCENECHECK_OT_hosted_run.bl_idname)
+            if grant:
+                search = layout.box()
+                search.label(text=API_CREDIT)
+                search.label(text="One search sends your subject to Poly Haven.")
+                search.operator(SCENECHECK_OT_authorize_asset_search.bl_idname)
             if active:
                 layout.operator(SCENECHECK_OT_end_run.bl_idname)
         if error := get_bridge_error():
@@ -475,7 +512,8 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
             layout.label(text="Export JSON for all findings.")
 
 
-_CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_end_run, SCENECHECK_OT_copy_connection,
+_CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_authorize_asset_search,
+            SCENECHECK_OT_end_run, SCENECHECK_OT_copy_connection,
             SCENECHECK_OT_local_preview, SCENECHECK_OT_cancel, SCENECHECK_OT_save_copy, SCENECHECK_OT_share_preview,
             SCENECHECK_OT_export_report, SCENECHECK_PT_audit)
 

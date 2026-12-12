@@ -104,6 +104,7 @@ class BridgeHandle:
         self._audit_allowed = False
         self._report = None
         self._audit_reply = None
+        self._asset_search_subject = None
 
     def allow_next_audit(self):
         """Grant one hosted analysis run for the current scene."""
@@ -119,6 +120,15 @@ class BridgeHandle:
 
     def current_grant(self, scene_uid):
         return self._grant if scene_uid == self._scene_uid else None
+
+    def authorize_asset_search(self, subject):
+        """Blender UI grants one exact public search query for this scene/run."""
+        import bpy
+        if (self.current_grant(bpy.context.scene.session_uid) is None
+                or not isinstance(subject, str) or not 0 < len(subject.strip()) <= 100):
+            raise ValueError("Start a run and enter a search subject")
+        with self.queue_lock:
+            self._asset_search_subject = subject.strip().lower()
 
     def share_preview(self, run_id, index):
         """Only called after the user reviews the listed images in Blender."""
@@ -149,6 +159,7 @@ class BridgeHandle:
             self._grant = grant
             self._audit_allowed = grant is not None and grant.mode == "hosted"
             self._report = None
+            self._asset_search_subject = None
 
     def submit(self, request):
         if not isinstance(request, dict):
@@ -161,7 +172,8 @@ class BridgeHandle:
             return _error("unsupported_schema")
         operation = request.get("operation")
         if operation not in ("get_status", "audit_scene", "get_report", "get_media",
-                              "preview_variations", "get_progress", "cancel_operation"):
+                              "preview_variations", "get_progress", "cancel_operation",
+                              "consume_asset_search"):
             return _error("unknown_operation")
         args = request.get("arguments")
         if not isinstance(args, dict):
@@ -221,7 +233,15 @@ class BridgeHandle:
         if operation == "get_status":
             return _result({"ready": True}) if not args else _error("invalid_arguments")
         grant = self.current_grant(bpy.context.scene.session_uid)
-        if grant is None or grant.mode != "hosted":
+        if grant is None:
+            return _error("consent_required")
+        if operation == "consume_asset_search":
+            if (set(args) != {"subject"} or not isinstance(args["subject"], str)
+                    or args["subject"].strip().lower() != self._asset_search_subject):
+                return _error("consent_required")
+            self._asset_search_subject = None
+            return _result({"run_id": grant.run_id, "provider": "Poly Haven"})
+        if grant.mode != "hosted":
             return _error("consent_required")
         if operation in ("preview_variations", "get_progress", "cancel_operation"):
             if args.get("run_id") != grant.run_id and not (operation in ("get_progress", "cancel_operation")

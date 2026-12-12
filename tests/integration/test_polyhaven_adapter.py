@@ -52,6 +52,21 @@ def test_missing_metadata_is_ineligible():
 
 def test_mcp_result_displays_api_credit_separately_from_asset_terms(monkeypatch):
     monkeypatch.setattr(mcp_server, "search_polyhaven", lambda spec, limit: [])
+    async def approved(operation, arguments):
+        assert operation == "consume_asset_search" and arguments == {"subject": "rock"}
+        return {"result": {"run_id": "run"}}
+    monkeypatch.setattr(mcp_server, "_call", approved)
     result = asyncio.run(mcp_server.search_assets("rock", "realistic", [1, 1, 1]))
     assert result["api_credit"] == "Powered by Poly Haven"
     assert "CC0" in result["asset_license_note"]
+
+
+def test_mcp_denial_prevents_http_search(monkeypatch):
+    async def denied(operation, arguments):
+        raise ValueError("consent_required")
+    monkeypatch.setattr(mcp_server, "_call", denied)
+    monkeypatch.setattr(mcp_server, "search_polyhaven", lambda *args: (_ for _ in ()).throw(
+        AssertionError("search must not run")))
+    import pytest
+    with pytest.raises(ValueError, match="consent_required"):
+        asyncio.run(mcp_server.search_assets("rock", "realistic", [1, 1, 1]))

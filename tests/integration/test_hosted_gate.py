@@ -44,6 +44,9 @@ def fixture(root):
         if (root / "local").exists():
             assert bpy.ops.scenecheck.audit(frame_limit=1) == {"FINISHED"}
             (root / "local").rename(root / "audited")
+        if (root / "search").exists():
+            assert bpy.ops.scenecheck.authorize_asset_search(subject="mossy rock") == {"FINISHED"}
+            (root / "search").rename(root / "search_granted")
         if (root / "reload").exists():
             bpy.ops.wm.read_factory_settings(use_empty=True)
             (root / "reload").rename(root / "loaded")
@@ -79,6 +82,11 @@ def test_hosted_gate(tmp_path):
         for name in ("begin_run", "approve_save", "allow_next_audit"):
             assert request(name)["error"] == "unknown_operation"
         action("local", "audited")
+        assert request("consume_asset_search", subject="mossy rock") == denied
+        action("search", "search_granted")
+        assert request("consume_asset_search", subject="other rock") == denied
+        assert request("consume_asset_search", subject="mossy rock")["result"]["provider"] == "Poly Haven"
+        assert request("consume_asset_search", subject="mossy rock") == denied
         assert request("audit_scene", **audit) == denied
         assert request("get_progress", run_id="") == denied
         assert request("get_media", run_id="guessed", name="chosen.png") == denied

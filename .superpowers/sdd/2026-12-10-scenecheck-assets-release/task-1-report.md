@@ -35,3 +35,20 @@ The host pytest process also printed an existing `pyreadline3` shutdown exceptio
 - Poly Haven metadata itself has no file-format list. Reporting `unverified` avoids guessing `.glb` or `.blend` support before file validation.
 - The MCP tool exposes API credit separately from the asset attribution field. The Blender panel does not display live search results in Task 1; that UI belongs to later integration.
 - Legacy edits in `agents/render_agent.py`, `core/llm_interface.py`, `core/script_generator.py`, and untracked caches were preserved.
+
+## Review fixes (2026-12-12)
+
+Addressed all three findings in `task-1-review.md`:
+
+1. The Blender sidebar renders `Powered by Poly Haven` next to the one-search authorization control. Its confirmation dialog repeats the credit and states that the subject query will go to Poly Haven. The MCP payload retains the credit and distinguishes it from CC0 asset attribution.
+2. The Blender operator approves one normalized subject in the active scene/run. The MCP tool must consume that exact query through the Blender bridge before contacting the provider. A mismatch, absent grant, expired run, or second use fails `consent_required`; a local-only run can permit this one separate provider action. No scene data or media is sent.
+3. `AssetRights` carries provider-verified commercial, redistribution and attribution properties. Unknown rights stay ineligible; non-CC0 terms can qualify when those properties and displayed attribution are clear. The Poly Haven adapter supplies structured CC0 rights only for published models.
+
+| Command | Result |
+| --- | --- |
+| `python -m pytest tests/unit/test_asset_eligibility.py tests/integration/test_polyhaven_adapter.py -v` | 9 passed in 1.16s. |
+| `python -m pytest tests/integration/test_bridge.py tests/integration/test_hosted_gate.py -q` | 4 passed in 50.69s. |
+| `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --background --factory-startup --disable-autoexec --python-exit-code 1 --python tests/blender/test_panel.py` | Exit 0; `SceneCheck panel and operators passed (saved and unsaved scenes)` on Blender 5.3.1. |
+| `python -m pytest tests/unit tests/integration -q` | 103 passed in 53.74s. |
+
+Self-review: the provider request is now downstream of a Blender-side one-use grant. The panel test invokes its draw method with a recording layout and asserts the credit is actually rendered with the search control. Bridge integration tests assert a subject mismatch cannot consume the grant and a matching request consumes it once. The MCP denial test proves provider search is not invoked after a consent failure. Source `.blend` files and legacy edits were not changed.
