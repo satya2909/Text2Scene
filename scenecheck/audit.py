@@ -113,7 +113,7 @@ def _inspect_artifacts(scene, output_directory, start, end, source_file=None):
 
 def run_audit(
     scene: "bpy.types.Scene", subject_names: list[str], frame_limit: int, output_directory: Path | None,
-    *, source_file=None, on_phase=None, live_frame_handlers=False,
+    *, source_file=None, on_phase=None, live_frame_handlers=False, sample_frames=None,
 ) -> AuditReport:
     """Audit read-only, optionally checking the declared PNGs and the output root for MP4s."""
     if on_phase:
@@ -122,7 +122,10 @@ def run_audit(
     subjects = sorted(set(subject_names))
     start, end = inventory["frame_range"]
     keyframes = set(inventory["keyframes"])
-    frames = select_frames(start, end, inventory["keyframes"], frame_limit)
+    frames = select_frames(start, end, inventory["keyframes"], frame_limit) if sample_frames is None else list(sample_frames)
+    if sample_frames is not None and (not frames or len(frames) > 3 or len(set(frames)) != len(frames)
+                                      or any(type(frame) is not int or not start <= frame <= end for frame in frames)):
+        raise ValueError("Verification frames must be distinct scene frames")
     inventory["frame_selection"] = _frame_selection_reasons(frames, start, end, keyframes)
     inventory["subject_names"] = subjects
     inventory["occlusion"] = "unknown"

@@ -1,0 +1,81 @@
+"""Bounded audit of the exact preview bytes selected for promotion."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+_RANK = {"outside": 0, "partial": 1, "inside": 2}
+
+
+def compare_frame_checks(before, after):
+    result = {"improvements": [], "regressions": [], "unchanged": [], "unknowns": []}
+    for frame in sorted(set(before) | set(after)):
+        old, new = before.get(frame), after.get(frame)
+        if old not in _RANK or new not in _RANK:
+            result["unknowns"].append(frame)
+        elif _RANK[new] > _RANK[old]:
+            result["improvements"].append(frame)
+        elif _RANK[new] < _RANK[old]:
+            result["regressions"].append(frame)
+        else:
+            result["unchanged"].append(frame)
+    return result
+
+
+def _framing(report):
+    return {frame: finding.evidence.get("framing", "unknown")
+            for finding in report.findings if finding.id == "subject.camera_framing"
+            for frame in finding.frames}
+
+
+def verify(run, item):
+    from .contracts import report_from_json
+    from .preview import digest_file
+    reports = []
+    for index, variation in enumerate((run.variations[0], item)):
+        blend = Path(variation["blend"])
+        if digest_file(blend) != variation["blend_sha256"]:
+            raise ValueError("Reviewed preview copy has changed")
+        request = run.root / f"verify-{index}.json"
+        output = run.root / f"verify-{index}-report.json"
+        request.write_text(json.dumps({"blend": str(blend), "scene": run.scene_name,
+                                       "frames": run.frames, "subjects": run.subjects,
+                                       "output": str(output)}), encoding="utf-8")
+        try:
+            child = subprocess.run([run.binary, "-b", "--factory-startup", "--disable-autoexec",
+                                    "-t", "2", "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
+                                    "--", str(request)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=100, check=False)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("Saved-copy verification timed out") from error
+        if child.returncode or not output.is_file() or output.stat().st_size > 12 * 1024 * 1024:
+            raise ValueError("Saved-copy verification failed")
+        reports.append(report_from_json(output.read_text(encoding="utf-8")))
+    before, after = map(_framing, reports)
+    outcome = compare_frame_checks(before, after)
+    structural = [set(f.id for f in report.findings if f.id.startswith("scene.") and f.severity in {"error", "warning"})
+                  for report in reports]
+    if not run.subjects:
+        outcome["unknowns"] = run.frames
+    return {"status": "measured" if run.subjects else "unknown", "frames": run.frames,
+            "before": before, "after": after, **outcome,
+            "structural_resolved": sorted(structural[0] - structural[1]),
+            "structural_new": sorted(structural[1] - structural[0]),
+            "scope": "selected subject framing and structural findings; visual quality and render artifacts unknown"}
+
+
+def _worker(request):
+    import bpy
+    from scenecheck.audit import run_audit
+    from scenecheck.contracts import report_to_json
+    bpy.ops.wm.open_mainfile(filepath=request["blend"], use_scripts=False, load_ui=False)
+    scene = next(s for s in bpy.data.scenes if s.name_full == request["scene"])
+    bpy.context.window.scene = scene
+    report = run_audit(scene, request["subjects"], len(request["frames"]), None,
+                       source_file=request["blend"], sample_frames=request["frames"])
+    Path(request["output"]).write_text(report_to_json(report), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    _worker(json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding="utf-8")))

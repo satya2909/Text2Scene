@@ -65,7 +65,11 @@ def check():
                 raise AssertionError("Accepted forged approval")
             assert not destination.exists()
             grant = consent.approve_save(run.run_id, digest, str(destination))
-            assert preview.save_approved_copy(run.run_id, grant) == grant.destination
+            saved = preview.save_approved_copy(run.run_id, grant)
+            assert saved["destination"] == grant.destination
+            assert saved["verification"]["frames"] == [1, 3, 5]
+            assert set(saved["verification"]["before"]) == {1, 3, 5}
+            print("SAVE VERIFICATION", saved["verification"])
             bpy.ops.wm.open_mainfile(filepath=str(destination), use_scripts=False)
             assert bpy.context.scene.camera.data.lens == 35
             assert bpy.context.scene.render.resolution_x == 1920

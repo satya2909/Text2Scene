@@ -14,6 +14,17 @@ def check_panel():
     scenecheck.register()
     try:
         assert hasattr(bpy.types, "SCENECHECK_PT_audit"), "SceneCheck panel was not registered"
+        bridge = scenecheck.get_bridge()
+        assert bridge is not None
+        assert bpy.ops.scenecheck.copy_connection.poll()
+        from types import SimpleNamespace
+        clipboard = SimpleNamespace(clipboard="")
+        context = SimpleNamespace(window_manager=clipboard)
+        assert scenecheck.panel.SCENECHECK_OT_copy_connection.execute(
+            SimpleNamespace(report=lambda *args: None), context) == {"FINISHED"}
+        setup = json.loads(clipboard.clipboard)
+        assert setup["command"] == "scenecheck-mcp"
+        assert setup["env"] == {"SCENECHECK_PORT": str(bridge.port), "SCENECHECK_TOKEN": bridge.token}
         assert not bpy.ops.scenecheck.export_report.poll()
 
         scene = bpy.context.scene
@@ -59,6 +70,8 @@ def check_panel():
             assert set(root.iterdir()) == {source, empty, root / "unsaved.json"}
 
             report = export_report(bpy, root / "saved.json")
+            assert bridge.token not in json.dumps(report)
+            assert bridge.token.encode() not in source.read_bytes()
             assert report["schema_version"] == 1
             assert report["source_path"] == str(source)
             assert report["inventory"]["source_file_revision"] == f"blend-sha256:{sha256(original).hexdigest()}"

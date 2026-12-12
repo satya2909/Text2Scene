@@ -168,6 +168,26 @@ class SCENECHECK_OT_end_run(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class SCENECHECK_OT_copy_connection(bpy.types.Operator):
+    """Copy this session's MCP client setup after an explicit local click"""
+
+    bl_idname = "scenecheck.copy_connection"
+    bl_label = "Copy MCP Connection Setup"
+
+    @classmethod
+    def poll(cls, context):
+        return get_bridge() is not None
+
+    def execute(self, context):
+        bridge = get_bridge()
+        if bridge is None:
+            return {"CANCELLED"}
+        context.window_manager.clipboard = json.dumps({"command": "scenecheck-mcp", "env": {
+            "SCENECHECK_PORT": str(bridge.port), "SCENECHECK_TOKEN": bridge.token}}, indent=2)
+        self.report({"INFO"}, "MCP setup copied. Keep the token private; it expires when Blender closes.")
+        return {"FINISHED"}
+
+
 class SCENECHECK_OT_local_preview(bpy.types.Operator):
     """Compare two camera lenses on temporary copies at three representative frames"""
 
@@ -250,11 +270,13 @@ class SCENECHECK_OT_save_copy(bpy.types.Operator):
             return {"CANCELLED"}
         try:
             grant = consent.approve_save(run.run_id, self.digest, bpy.path.abspath(self.destination))
-            path = preview.save_approved_copy(run.run_id, grant)
+            result = preview.save_approved_copy(run.run_id, grant)
         except (ValueError, RuntimeError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Saved {path}")
+        outcome = result["verification"]
+        self.report({"INFO"}, f"Saved {result['destination']}; {len(outcome['improvements'])} improved, "
+                    f"{len(outcome['regressions'])} regressed, {len(outcome['unknowns'])} unknown frames")
         return {"FINISHED"}
 
 
@@ -308,6 +330,17 @@ def _draw_jobs(layout):
             layout.label(text=line)
     if run.status != "complete":
         return
+    if run.verification:
+        result = run.verification
+        layout.label(text=f"Saved check: {len(result['improvements'])} improved, "
+                     f"{len(result['regressions'])} regressed, {len(result['unknowns'])} unknown")
+        for key in ("improvements", "regressions", "unknowns"):
+            if result[key]:
+                layout.label(text=f"{key.title()}: {', '.join(map(str, result[key]))}")
+        if result["status"] == "measured":
+            for frame in result["frames"]:
+                layout.label(text=f"Frame {frame}: {result['before'].get(frame, 'unknown')} → "
+                             f"{result['after'].get(frame, 'unknown')}")
     if _icon_run != run.run_id:
         _icons.clear()
         _icon_run = run.run_id
@@ -383,6 +416,7 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
         layout.operator(SCENECHECK_OT_audit.bl_idname)
         _draw_jobs(layout)
         if bridge := get_bridge():
+            layout.operator(SCENECHECK_OT_copy_connection.bl_idname)
             grant = bridge.current_grant(context.scene.session_uid)
             active = consent.current_run()
             if active and not grant:
@@ -441,7 +475,7 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
             layout.label(text="Export JSON for all findings.")
 
 
-_CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_end_run,
+_CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_end_run, SCENECHECK_OT_copy_connection,
             SCENECHECK_OT_local_preview, SCENECHECK_OT_cancel, SCENECHECK_OT_save_copy, SCENECHECK_OT_share_preview,
             SCENECHECK_OT_export_report, SCENECHECK_PT_audit)
 

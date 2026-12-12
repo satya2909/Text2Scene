@@ -53,6 +53,8 @@ class PreviewRun:
     source_path: str = ""
     source_sha256: str | None = None
     snapshot_sha256: str = ""
+    subjects: list[str] = field(default_factory=list)
+    verification: dict | None = None
 
 
 _run: PreviewRun | None = None
@@ -302,6 +304,8 @@ def preview_variations(plans: list[EditPlan], frames: list[int], budget: Preview
     run = PreviewRun(grant.run_id, root, frames, budget, plans=[asdict(EditPlan(())), *payloads],
                      scene_uid=scene.session_uid, scene_name=scene.name_full,
                      binary=bpy.app.binary_path, source_path=bpy.data.filepath,
+                     subjects=sorted(obj.name_full for obj in bpy.context.selected_objects
+                                     if obj.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"})[:16],
                      render_paths={s.name_full: _portable_render_template(s)
                                    for s in bpy.data.scenes if s.library is None})
     _run = run
@@ -327,7 +331,7 @@ def preview_variations(plans: list[EditPlan], frames: list[int], budget: Preview
     return run
 
 
-def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> str:
+def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> dict:
     run = current()
     if run is None or run.run_id != run_id or run.status != "complete" or type(grant) is not consent.SaveGrant:
         raise ValueError("No completed preview for the active run")
@@ -338,6 +342,10 @@ def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> str:
     require_new_output(destination)
     if destination.resolve().is_relative_to(run.root) or (run.source_path and destination.resolve() == Path(run.source_path).resolve()):
         raise ValueError("Choose a new permanent destination")
+    from .verification import verify
+    verification = verify(run, item)
+    if run.source_sha256 and digest_file(run.source_path) != run.source_sha256:
+        raise ValueError("Source file changed during preview verification")
     # Stage on the destination volume. Publish atomically without replacing an existing file.
     with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".scenecheck-", delete=False) as stage:
         staged = Path(stage.name)
@@ -353,4 +361,5 @@ def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> str:
             os.link(staged, destination)
     finally:
         staged.unlink(missing_ok=True)
-    return str(destination)
+    run.verification = verification
+    return {"destination": str(destination), "verification": verification}

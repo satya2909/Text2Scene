@@ -17,7 +17,9 @@ if __name__ != "__main__":
 
 def blender_fixture(directory):
     import bpy
-    from scenecheck.rpc import start_bridge, stop_bridge
+    import scenecheck
+    from scenecheck.rpc import start_bridge
+    from types import SimpleNamespace
 
     try:
         start_bridge("0.0.0.0")
@@ -25,9 +27,14 @@ def blender_fixture(directory):
         pass
     else:
         raise AssertionError("Accepted non-loopback bind")
-    handle = start_bridge()
+    scenecheck.register()
+    handle = scenecheck.get_bridge()
+    clipboard = SimpleNamespace(clipboard="")
+    assert scenecheck.panel.SCENECHECK_OT_copy_connection.execute(
+        SimpleNamespace(report=lambda *args: None), SimpleNamespace(window_manager=clipboard)) == {"FINISHED"}
+    setup = json.loads(clipboard.clipboard)
     ready = directory / "endpoint"
-    ready.with_suffix(".tmp").write_text(json.dumps([handle.port, handle.token]))
+    ready.with_suffix(".tmp").write_text(json.dumps(setup))
     ready.with_suffix(".tmp").replace(ready)
     frame = bpy.context.scene.frame_current
     while not (directory / "stop").exists():
@@ -39,7 +46,7 @@ def blender_fixture(directory):
             (directory / "revoke").rename(directory / "revoked")
         handle.dispatch_pending()
         time.sleep(.01)
-    stop_bridge(handle)
+    scenecheck.unregister()
     assert bpy.context.scene.frame_current == frame
 
 
@@ -68,7 +75,9 @@ def test_bridge(tmp_path):
     ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         wait_file(tmp_path / "endpoint", process)
-        port, token = json.loads((tmp_path / "endpoint").read_text())
+        setup = json.loads((tmp_path / "endpoint").read_text())
+        assert setup["command"] == "scenecheck-mcp"
+        port, token = int(setup["env"]["SCENECHECK_PORT"]), setup["env"]["SCENECHECK_TOKEN"]
 
         def request(op, args=None, **overrides):
             payload = dict(schema_version=1, token=token, operation=op, arguments=args or {})
