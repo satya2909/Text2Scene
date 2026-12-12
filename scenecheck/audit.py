@@ -116,6 +116,8 @@ def run_audit(
     *, source_file=None, on_phase=None, live_frame_handlers=False, sample_frames=None,
 ) -> AuditReport:
     """Audit read-only, optionally checking the declared PNGs and the output root for MP4s."""
+    if type(frame_limit) is not int or not 1 <= frame_limit <= 32:
+        raise ValueError("frame_limit must be between 1 and 32")
     if on_phase:
         on_phase("inventory")
     inventory = capture_inventory(scene, source_file=source_file)

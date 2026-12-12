@@ -28,6 +28,13 @@ def _framing(report):
             for frame in finding.frames}
 
 
+def compare_structural_findings(before, after):
+    """Preserve unchanged warnings in the reviewed copy's summary."""
+    return {"structural_resolved": sorted(before - after),
+            "structural_new": sorted(after - before),
+            "structural_unchanged": sorted(before & after)}
+
+
 def verify(run, item):
     from .contracts import report_from_json
     from .preview import digest_file
@@ -59,8 +66,7 @@ def verify(run, item):
         outcome["unknowns"] = run.frames
     return {"status": "measured" if run.subjects else "unknown", "frames": run.frames,
             "before": before, "after": after, **outcome,
-            "structural_resolved": sorted(structural[0] - structural[1]),
-            "structural_new": sorted(structural[1] - structural[0]),
+            **compare_structural_findings(*structural),
             "scope": "selected subject framing and structural findings; visual quality and render artifacts unknown"}
 
 

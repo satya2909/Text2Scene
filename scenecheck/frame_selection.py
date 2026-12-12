@@ -3,6 +3,8 @@
 
 def select_frames(start: int, end: int, keyframes: list[int], limit: int) -> list[int]:
     """Prioritize endpoints and keyframes, then fill the largest gaps."""
+    if type(limit) is not int or limit > 32:
+        raise ValueError("frame_limit must be an integer no greater than 32")
     if end < start or limit <= 0:
         return []
     if limit == 1 or start == end:
