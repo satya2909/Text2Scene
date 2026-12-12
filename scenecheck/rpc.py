@@ -11,6 +11,9 @@ import secrets
 import socket
 from socketserver import StreamRequestHandler, TCPServer, ThreadingMixIn
 import threading
+import tempfile
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
 
 from .contracts import SCHEMA_VERSION, report_to_json
 from . import audit_job, consent, preview
@@ -106,6 +109,8 @@ class BridgeHandle:
         self._audit_reply = None
         self._asset_search_subject = None
         self._asset_download_job = None
+        self._asset_download_root = None
+        self._generation_offer = None
 
     def allow_next_audit(self):
         """Grant one hosted analysis run for the current scene."""
@@ -131,19 +136,32 @@ class BridgeHandle:
         with self.queue_lock:
             self._asset_search_subject = subject.strip().lower()
 
-    def authorize_generation(self, digest, max_cost):
+    def current_generation_offer(self, scene_uid):
+        return self._generation_offer if self.current_grant(scene_uid) is not None else None
+
+    def authorize_generation(self, max_cost, run_budget, expected_digest):
         """Called only by the Blender operator after showing Meshy and its cost."""
         import bpy
         grant = self.current_grant(bpy.context.scene.session_uid)
-        if grant is None:
-            raise ValueError("Start a run first")
-        return consent.approve_generation(grant.run_id, digest, max_cost, "credits")
+        offer = self.current_generation_offer(bpy.context.scene.session_uid)
+        if grant is None or offer is None or datetime.now(timezone.utc) >= offer["expires_at"]:
+            raise ValueError("Estimate this asset first in the connected assistant")
+        if expected_digest != offer["digest"]:
+            raise ValueError("The staged asset estimate changed; review it again")
+        if max_cost < offer["estimate"].amount:
+            raise ValueError("Maximum cost is below the current estimate")
+        return consent.approve_generation(grant.run_id, offer["digest"], max_cost,
+                                          offer["estimate"].unit, run_budget=run_budget)
 
     def authorize_asset_download(self, job_id):
         import bpy
         if self.current_grant(bpy.context.scene.session_uid) is None or not job_id:
             raise ValueError("Start a run and enter a job ID")
         self._asset_download_job = job_id
+        grant = self.current_grant(bpy.context.scene.session_uid)
+        root = Path(tempfile.gettempdir()) / "scenecheck-assets" / grant.run_id
+        root.mkdir(parents=True, exist_ok=True)
+        self._asset_download_root = root
 
     def share_preview(self, run_id, index):
         """Only called after the user reviews the listed images in Blender."""
@@ -176,6 +194,8 @@ class BridgeHandle:
             self._report = None
             self._asset_search_subject = None
             self._asset_download_job = None
+            self._asset_download_root = None
+            self._generation_offer = None
 
     def submit(self, request):
         if not isinstance(request, dict):
@@ -189,7 +209,8 @@ class BridgeHandle:
         operation = request.get("operation")
         if operation not in ("get_status", "audit_scene", "get_report", "get_media",
                               "preview_variations", "get_progress", "cancel_operation",
-                              "consume_asset_search", "consume_generation", "consume_asset_download"):
+                              "consume_asset_search", "stage_generation", "consume_generation",
+                              "consume_asset_download", "bind_generation_job", "reconcile_generation"):
             return _error("unknown_operation")
         args = request.get("arguments")
         if not isinstance(args, dict):
@@ -257,6 +278,23 @@ class BridgeHandle:
                 return _error("consent_required")
             self._asset_search_subject = None
             return _result({"run_id": grant.run_id, "provider": "Poly Haven"})
+        if operation == "stage_generation":
+            from .asset_contracts import AssetSpec
+            from .providers.meshy import MeshyProvider, spec_digest
+            from dataclasses import asdict
+            if set(args) != {"spec"} or not isinstance(args["spec"], dict):
+                return _error("invalid_arguments")
+            try:
+                spec = AssetSpec(**args["spec"])
+                estimate = MeshyProvider(request=lambda *_: None).estimate_generation(spec)
+            except (TypeError, ValueError):
+                return _error("invalid_arguments")
+            self._generation_offer = {"spec": spec, "estimate": estimate,
+                                      "digest": spec_digest(spec),
+                                      "expires_at": datetime.now(timezone.utc) + timedelta(minutes=5)}
+            return _result({"run_id": grant.run_id, "spec": asdict(spec),
+                            "estimate": asdict(estimate), "spec_digest": spec_digest(spec),
+                            "budget": consent.generation_budget()})
         if operation == "consume_generation":
             from dataclasses import asdict
             if set(args) != {"digest", "amount", "unit"} or args["unit"] != "credits":
@@ -272,7 +310,30 @@ class BridgeHandle:
             if set(args) != {"job_id"} or args["job_id"] != self._asset_download_job:
                 return _error("download_approval_required")
             self._asset_download_job = None
-            return _result({"job_id": args["job_id"]})
+            from .asset_transfer import checked_run_directory
+            try:
+                directory = checked_run_directory(self._asset_download_root, self._asset_download_root / "assets")
+            except ValueError:
+                return _error("download_directory_invalid")
+            self._asset_download_root = None
+            return _result({"job_id": args["job_id"], "run_id": grant.run_id,
+                            "run_root": str(directory.parent), "directory": str(directory)})
+        if operation == "bind_generation_job":
+            if set(args) != {"nonce", "job_id"}:
+                return _error("invalid_arguments")
+            try:
+                consent.bind_generation_job(args["nonce"], args["job_id"])
+            except (TypeError, ValueError):
+                return _error("unknown_generation_reservation")
+            return _result(consent.generation_budget())
+        if operation == "reconcile_generation":
+            if set(args) != {"job_id", "actual_cost"}:
+                return _error("invalid_arguments")
+            try:
+                consent.reconcile_generation(args["job_id"], args["actual_cost"])
+            except (TypeError, ValueError):
+                return _error("unknown_generation_charge")
+            return _result(consent.generation_budget())
         if grant.mode != "hosted":
             return _error("consent_required")
         if operation in ("preview_variations", "get_progress", "cancel_operation"):

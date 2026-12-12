@@ -1,12 +1,15 @@
 import json
 import pytest
+import logging
+from datetime import datetime, timezone
+from scenecheck.contracts import AuditReport, report_to_json
 
 from scenecheck.asset_contracts import AssetSpec
 from scenecheck import consent
 from scenecheck.providers.meshy import MeshyProvider, spec_digest
 
 
-def test_meshy_lifecycle_and_redaction(tmp_path):
+def test_meshy_lifecycle_and_redaction(tmp_path, caplog):
     requests = []
     replies = iter([
         {"id": "task-1", "status": "PENDING"},
@@ -24,7 +27,8 @@ def test_meshy_lifecycle_and_redaction(tmp_path):
     grant = consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits")
     provider = MeshyProvider(request=request, api_key=lambda: "top-secret",
                              download=lambda url, path, limit: path.write_bytes(b"glTF" + b"\x00" * 16))
-    job = provider.submit_generation(spec, grant)
+    with caplog.at_level(logging.DEBUG):
+        job = provider.submit_generation(spec, grant)
     assert requests[0][0:2] == ("POST", "/openapi/v2/text-to-3d")
     assert "mode" not in requests[0][2]
     assert provider.poll_generation(job.job_id).state == "in_progress"
@@ -34,6 +38,8 @@ def test_meshy_lifecycle_and_redaction(tmp_path):
     assert asset.sha256 and asset.path.exists()
     serialized = json.dumps([job.__dict__, status.__dict__, asset.__dict__], default=str)
     assert "top-secret" not in serialized and "token=private" not in serialized
+    report_json = report_to_json(AuditReport("run", None, "revision", [], inventory={"generation": status.__dict__}))
+    assert "top-secret" not in report_json and "top-secret" not in caplog.text
     consent.end_run()
 
 
@@ -74,4 +80,42 @@ def test_cancel_only_pending_task():
     assert provider.cancel_generation("task-2").state == "cancelled"
     assert provider.cancel_generation("task-2").state == "in_progress"
     assert methods == ["POST", "GET", "DELETE", "GET"]
+    consent.end_run()
+
+
+def test_persisted_job_and_unknown_outcome_recovery(tmp_path, caplog):
+    spec = AssetSpec("chair", "painted", (1, 1, 1))
+    store = tmp_path / "jobs.json"
+    run = consent.begin_run("local", [])
+    grant = consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits")
+    provider = MeshyProvider(request=lambda *args: {"id": "task-3"}, api_key=lambda: "top-secret", store_path=store)
+    provider.submit_generation(spec, grant)
+    assert "top-secret" not in store.read_text()
+    restarted = MeshyProvider(request=lambda *args: {"id": "task-3", "status": "SUCCEEDED"},
+                              api_key=lambda: "top-secret", store_path=store)
+    assert restarted.poll_generation("task-3").state == "succeeded"
+    assert restarted.reservation_nonce("task-3") == grant.nonce
+    grant2 = consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits")
+    created_at = int(datetime.now(timezone.utc).timestamp() * 1000) + 1000
+    rows = {"data": [{"id": "task-4", "status": "PENDING", "created_at": created_at,
+                      "input": {"prompt": "painted chair", "ai_model": "meshy-7.5",
+                                "texture_model": "meshy-7"}}]}
+    def ambiguous(method, path, payload, key):
+        if method == "POST":
+            raise TimeoutError("top-secret")
+        if "?" in path:
+            return rows
+        return {"id": "task-4", "input": {"prompt": "painted chair", "ai_model": "meshy-7.5",
+                                          "texture_model": "meshy-7"},
+                "created_at": created_at, "status": "PENDING"}
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(ValueError, match="outcome unknown; do not resubmit"):
+            MeshyProvider(request=ambiguous, api_key=lambda: "top-secret", store_path=store).submit_generation(spec, grant2)
+    recovered = MeshyProvider(request=ambiguous, api_key=lambda: "top-secret", store_path=store)
+    assert recovered.has_unknown(spec_digest(spec))
+    assert recovered.recovery_candidates()[0]["job_id"] == "task-4"
+    assert recovered.recover_generation("task-4").job_id == "task-4"
+    assert recovered.reservation_nonce("task-4") == grant2.nonce
+    assert not recovered.has_unknown(spec_digest(spec))
+    assert "top-secret" not in caplog.text and "top-secret" not in store.read_text()
     consent.end_run()

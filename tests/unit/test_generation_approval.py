@@ -36,3 +36,22 @@ def test_expired_grant_prevents_submission():
     provider = MeshyProvider(request=lambda *args: pytest.fail("network called"), api_key=lambda: "secret")
     with pytest.raises(ValueError):
         provider.submit_generation(spec, grant)
+
+
+def test_newest_grant_and_run_budget():
+    spec = AssetSpec("chair", "", (1, 1, 1))
+    run = consent.begin_run("local", [])
+    consent.approve_generation(run.run_id, spec_digest(spec), 29, "credits", run_budget=60)
+    corrected = consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits", run_budget=60)
+    assert consent.release_generation(run.run_id, spec_digest(spec), 30, "credits") == corrected
+    assert consent.generation_budget()["reserved"] == 30
+    consent.bind_generation_job(corrected.nonce, "task-budget")
+    consent.reconcile_generation("task-budget", 25)
+    assert consent.generation_budget()["reserved"] == 25
+    second = consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits", run_budget=60)
+    consent.release_generation(run.run_id, spec_digest(spec), 30, "credits")
+    assert consent.generation_budget()["reserved"] == 55
+    consent.approve_generation(run.run_id, spec_digest(spec), 30, "credits", run_budget=60)
+    with pytest.raises(ValueError):
+        consent.release_generation(run.run_id, spec_digest(spec), 30, "credits")
+    consent.end_run()

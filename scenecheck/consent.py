@@ -49,17 +49,24 @@ _save: SaveGrant | None = None
 _preview_names: set[str] = set()
 _media: dict[str, tuple[str, bytes]] = {}
 _generation: dict[str, GenerationGrant] = {}
+_run_budget = 0.0
+_reserved: dict[str, float] = {}
+_job_grants: dict[str, str] = {}
 
 
 def end_run() -> None:
-    global _active, _save
+    global _active, _save, _run_budget
     _active = _save = None
     _media.clear()
     _preview_names.clear()
     _generation.clear()
+    _reserved.clear()
+    _job_grants.clear()
+    _run_budget = 0.0
 
 
-def approve_generation(run_id: str, spec_digest: str, max_cost: float, unit: str) -> GenerationGrant:
+def approve_generation(run_id: str, spec_digest: str, max_cost: float, unit: str,
+                       run_budget: float = 90) -> GenerationGrant:
     """Issue a single-use, five-minute permit from a Blender UI action."""
     if _active is None or run_id != _active.run_id:
         raise ValueError("Run expired")
@@ -69,6 +76,15 @@ def approve_generation(run_id: str, spec_digest: str, max_cost: float, unit: str
         raise ValueError("Maximum cost must be positive")
     if unit != "credits":
         raise ValueError("Meshy approvals use credits")
+    global _run_budget
+    if type(run_budget) not in (int, float) or not math.isfinite(run_budget) or not 1 <= run_budget <= 300:
+        raise ValueError("Run budget must be 1-300 credits")
+    if _run_budget and run_budget != _run_budget:
+        raise ValueError("Run budget is fixed for this run")
+    _run_budget = float(run_budget)
+    for nonce, prior in tuple(_generation.items()):
+        if prior.run_id == run_id and prior.spec_digest == spec_digest:
+            del _generation[nonce]
     grant = GenerationGrant(run_id, spec_digest, float(max_cost), unit,
                             datetime.now(timezone.utc) + timedelta(minutes=5), secrets.token_urlsafe(24))
     _generation[grant.nonce] = grant
@@ -90,10 +106,32 @@ def consume_generation(grant: GenerationGrant, digest: str, amount: float, unit:
 
 def release_generation(run_id: str, digest: str, amount: float, unit: str) -> GenerationGrant:
     """Release one Blender-approved permit to the companion after exact checks."""
-    grant = next((item for item in _generation.values()
+    grant = next((item for item in reversed(tuple(_generation.values()))
                   if item.run_id == run_id and item.spec_digest == digest), None)
+    if type(amount) not in (int, float) or not math.isfinite(amount) or amount <= 0:
+        raise ValueError("Invalid estimate")
+    if sum(_reserved.values()) + amount > _run_budget:
+        raise ValueError("Run generation budget exceeded")
     consume_generation(grant, digest, amount, unit)
+    _reserved[grant.nonce] = float(amount)
     return grant
+
+
+def bind_generation_job(nonce: str, job_id: str) -> None:
+    if nonce not in _reserved or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
+        raise ValueError("Unknown generation reservation")
+    _job_grants[job_id] = nonce
+
+
+def reconcile_generation(job_id: str, actual_cost: float) -> None:
+    nonce = _job_grants.get(job_id)
+    if nonce is None or type(actual_cost) not in (int, float) or not math.isfinite(actual_cost) or actual_cost < 0:
+        raise ValueError("Unknown generation charge")
+    _reserved[nonce] = float(actual_cost)
+
+
+def generation_budget() -> dict:
+    return {"limit": _run_budget, "reserved": sum(_reserved.values()), "unit": "credits"}
 
 
 def begin_run(mode: MediaMode, allowed_media: list[str]) -> RunGrant:

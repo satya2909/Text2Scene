@@ -16,7 +16,8 @@ from mcp.server.fastmcp import FastMCP, Image
 from .contracts import SCHEMA_VERSION
 from .asset_contracts import AssetSpec
 from .providers.polyhaven import API_CREDIT, API_CREDIT_URL, MAX_RESULTS, search_assets as search_polyhaven
-from .providers.meshy import MeshyProvider, spec_digest
+from .providers.meshy import MeshyProvider, spec_digest, generation_prompt
+from .asset_transfer import checked_run_directory
 from .consent import GenerationGrant, register_generation_grant
 from .directions import validate_directions
 from .reference import ReferenceFrame, sample_reference, reference_duration
@@ -37,9 +38,13 @@ async def estimate_generation(subject: str, style: str, target_dimensions: list[
     """Preview one Meshy charge and exact specification digest before Blender approval."""
     spec = _asset_spec(subject, style, target_dimensions, intended_use)
     estimate = _generation_provider.estimate_generation(spec)
+    if _generation_provider.has_unknown(spec_digest(spec)):
+        raise ValueError("Previous Meshy submission outcome unknown; recover it before another paid request")
+    staged = (await _call("stage_generation", {"spec": asdict(spec)}))["result"]
     return {**asdict(estimate), "spec": asdict(spec), "spec_digest": spec_digest(spec),
+            "outgoing_prompt": generation_prompt(spec), "run_budget": staged["budget"],
             "action": "One Meshy Text to 3D task sends this subject and style to Meshy",
-            "approval": "Copy this digest into Blender's Approve One Meshy Generation dialog"}
+            "approval": "Review the staged estimate in Blender's Approve One Meshy Generation dialog"}
 
 
 @server.tool()
@@ -48,31 +53,75 @@ async def submit_generation(subject: str, style: str, target_dimensions: list[fl
     """Submit once after Blender's exact-digest, credit-capped approval."""
     spec = _asset_spec(subject, style, target_dimensions, intended_use)
     estimate = _generation_provider.estimate_generation(spec)
+    if _generation_provider.has_unknown(spec_digest(spec)):
+        raise ValueError("Previous Meshy submission outcome unknown; recover it before another paid request")
     result = (await _call("consume_generation", {"digest": spec_digest(spec),
                                                   "amount": estimate.amount, "unit": estimate.unit}))["result"]
     grant = GenerationGrant(result["run_id"], result["spec_digest"], result["max_cost"],
                             result["unit"], datetime.fromisoformat(result["expires_at"]), result["nonce"])
     register_generation_grant(grant)
-    return asdict(await anyio.to_thread.run_sync(_generation_provider.submit_generation, spec, grant))
+    job = await anyio.to_thread.run_sync(_generation_provider.submit_generation, spec, grant)
+    try:
+        budget = (await _call("bind_generation_job", {"nonce": grant.nonce, "job_id": job.job_id}))["result"]
+    except ValueError:
+        budget = None
+    return {**asdict(job), "run_budget": budget}
 
 
 @server.tool()
 async def poll_generation(job_id: str) -> dict:
     """Read a known Meshy task's status and actual consumed credits if reported."""
-    return asdict(await anyio.to_thread.run_sync(_generation_provider.poll_generation, job_id))
+    status = await anyio.to_thread.run_sync(_generation_provider.poll_generation, job_id)
+    budget = None
+    if status.actual_cost is not None:
+        try:
+            nonce = _generation_provider.reservation_nonce(job_id)
+            if nonce:
+                await _call("bind_generation_job", {"nonce": nonce, "job_id": job_id})
+            budget = (await _call("reconcile_generation", {"job_id": job_id,
+                                                           "actual_cost": status.actual_cost}))["result"]
+        except ValueError:
+            pass
+    return {**asdict(status), "run_budget": budget}
 
 
 @server.tool()
 async def cancel_generation(job_id: str) -> dict:
     """Delete a pending Meshy task; Meshy cannot cancel a task already in progress."""
-    return asdict(await anyio.to_thread.run_sync(_generation_provider.cancel_generation, job_id))
+    status = await anyio.to_thread.run_sync(_generation_provider.cancel_generation, job_id)
+    if status.state == "cancelled":
+        try:
+            await _call("reconcile_generation", {"job_id": job_id, "actual_cost": 0})
+        except ValueError:
+            pass
+    return asdict(status)
 
 
 @server.tool()
-async def download_generation(job_id: str, directory: str) -> dict:
+async def generation_recovery_candidates() -> list[dict]:
+    """List at most 20 account-owned Meshy tasks matching an unknown local submission."""
+    return await anyio.to_thread.run_sync(_generation_provider.recovery_candidates)
+
+
+@server.tool()
+async def recover_generation(job_id: str) -> dict:
+    """Attach a matching account-owned task ID after a lost submit response."""
+    job = await anyio.to_thread.run_sync(_generation_provider.recover_generation, job_id)
+    nonce = _generation_provider.reservation_nonce(job_id)
+    if nonce:
+        try:
+            await _call("bind_generation_job", {"nonce": nonce, "job_id": job_id})
+        except ValueError:
+            pass
+    return asdict(job)
+
+
+@server.tool()
+async def download_generation(job_id: str) -> dict:
     """Download a completed GLB after separate Blender approval, capped at 64 MiB."""
-    await _call("consume_asset_download", {"job_id": job_id})
-    asset = await anyio.to_thread.run_sync(_generation_provider.download_generation, job_id, Path(directory))
+    destination = (await _call("consume_asset_download", {"job_id": job_id}))["result"]
+    directory = checked_run_directory(Path(destination["run_root"]), Path(destination["directory"]))
+    asset = await anyio.to_thread.run_sync(_generation_provider.download_generation, job_id, directory)
     return {**asdict(asset), "path": str(asset.path)}
 
 

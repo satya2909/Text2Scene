@@ -16,8 +16,7 @@ from .edit_plan import parse_edit_plan
 from . import consent, get_bridge, get_bridge_error
 from .contracts import report_to_json
 from .providers.polyhaven import API_CREDIT
-from .asset_contracts import AssetSpec
-from .providers.meshy import spec_digest
+from .providers.meshy import generation_prompt
 
 
 _latest = None
@@ -194,37 +193,50 @@ class SCENECHECK_OT_approve_generation(bpy.types.Operator):
     bl_idname = "scenecheck.approve_generation"
     bl_label = "Approve One Meshy Generation"
 
-    subject: StringProperty(name="Asset subject", options={"SKIP_SAVE"})
-    style: StringProperty(name="Style", options={"SKIP_SAVE"})
-    target_dimensions_json: StringProperty(name="Target dimensions [x,y,z] m", default="[1,1,1]",
-                                           options={"SKIP_SAVE"})
-    intended_use: StringProperty(name="Intended use (optional)", options={"SKIP_SAVE"})
-    max_cost: IntProperty(name="Maximum credits", default=30, min=1, max=1000, options={"SKIP_SAVE"})
+    max_cost: IntProperty(name="Maximum credits for this task", default=1, min=1, max=300, options={"SKIP_SAVE"})
+    run_budget: IntProperty(name="Total run budget (credits)", default=90, min=1, max=300,
+                            options={"SKIP_SAVE"})
+    expected_digest: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context):
         bridge = get_bridge()
-        return context.scene is not None and bridge is not None and bridge.current_grant(context.scene.session_uid) is not None
+        return context.scene is not None and bridge is not None and bridge.current_generation_offer(context.scene.session_uid) is not None
 
     def invoke(self, context, event):
+        offer = get_bridge().current_generation_offer(context.scene.session_uid)
+        self.expected_digest = offer["digest"]
+        self.max_cost = int(offer["estimate"].amount)
+        budget = consent.generation_budget()["limit"]
+        self.run_budget = int(budget or 90)
         return context.window_manager.invoke_props_dialog(self, width=470)
 
     def draw(self, context):
         self.layout.label(text="Send one targeted prompt to Meshy and start a paid task?")
-        self.layout.label(text="Meshy 7.5, standard geometry, 2K texture: estimate 30 credits.")
+        offer = get_bridge().current_generation_offer(context.scene.session_uid)
+        if offer is None:
+            return
+        estimate = offer["estimate"]
+        self.layout.label(text=f"{estimate.provider} {estimate.model}: estimate {estimate.amount:g} {estimate.unit}")
+        for line in wrap(estimate.configuration, width=62):
+            self.layout.label(text=line)
+        self.layout.label(text="Outgoing prompt:")
+        for line in wrap(generation_prompt(offer["spec"]), width=62):
+            self.layout.label(text=line)
+        self.layout.label(text=f"Target dimensions (m): {offer['spec'].target_dimensions}")
+        self.layout.label(text=f"Intended use: {offer['spec'].intended_use or 'unspecified'}")
+        self.layout.label(text="Specification SHA-256:")
+        self.layout.label(text=offer["digest"][:32])
+        self.layout.label(text=offer["digest"][32:])
         self.layout.label(text="Pro plan or higher and available credits are required.")
-        self.layout.label(text="Enter the exact specification shown by the estimate tool.")
-        self.layout.prop(self, "subject")
-        self.layout.prop(self, "style")
-        self.layout.prop(self, "target_dimensions_json")
-        self.layout.prop(self, "intended_use")
+        budget = consent.generation_budget()
+        self.layout.label(text=f"Run reserved: {budget['reserved']:g} / {budget['limit'] or self.run_budget:g} credits")
         self.layout.prop(self, "max_cost")
+        self.layout.prop(self, "run_budget")
 
     def execute(self, context):
         try:
-            spec = AssetSpec(self.subject, self.style, tuple(json.loads(self.target_dimensions_json)),
-                             self.intended_use or None)
-            get_bridge().authorize_generation(spec_digest(spec), self.max_cost)
+            get_bridge().authorize_generation(self.max_cost, self.run_budget, self.expected_digest)
         except (AttributeError, ValueError, TypeError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -537,7 +549,11 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
                 search.operator(SCENECHECK_OT_authorize_asset_search.bl_idname)
                 generation = layout.box()
                 generation.label(text="Meshy generation: estimate 30 credits")
-                generation.operator(SCENECHECK_OT_approve_generation.bl_idname)
+                offer = bridge.current_generation_offer(context.scene.session_uid)
+                if offer:
+                    generation.operator(SCENECHECK_OT_approve_generation.bl_idname).expected_digest = offer["digest"]
+                else:
+                    generation.label(text="Estimate an asset with the connected assistant first.")
                 generation.operator(SCENECHECK_OT_authorize_asset_download.bl_idname)
             if active:
                 layout.operator(SCENECHECK_OT_end_run.bl_idname)

@@ -39,6 +39,9 @@ def check_panel():
                 self.operators.append(name)
                 return SimpleNamespace()
 
+            def prop(self, obj, name, **kwargs):
+                pass
+
             def box(self):
                 return self
 
@@ -47,6 +50,27 @@ def check_panel():
         scenecheck.panel.SCENECHECK_PT_audit.draw(SimpleNamespace(layout=layout), bpy.context)
         assert "Powered by Poly Haven" in layout.labels
         assert "scenecheck.authorize_asset_search" in layout.operators
+        from scenecheck.asset_contracts import AssetSpec
+        from scenecheck.providers.meshy import spec_digest
+        spec = AssetSpec("chair", "painted", (1, 1, 1))
+        staged = bridge._dispatch("stage_generation", {"spec": {
+            "subject": spec.subject, "style": spec.style,
+            "target_dimensions": list(spec.target_dimensions), "intended_use": None}})
+        assert staged["result"]["spec_digest"] == spec_digest(spec)
+        assert bpy.ops.scenecheck.approve_generation.poll()
+        approval_layout = LayoutStub()
+        scenecheck.panel.SCENECHECK_OT_approve_generation.draw(
+            SimpleNamespace(layout=approval_layout, run_budget=60, max_cost=30), bpy.context)
+        assert any("estimate 30 credits" in label for label in approval_layout.labels)
+        assert "painted chair" in approval_layout.labels
+        assert spec_digest(spec)[:32] in approval_layout.labels
+        assert bpy.ops.scenecheck.approve_generation(max_cost=30, run_budget=60,
+                                                     expected_digest=spec_digest(spec)) == {"FINISHED"}
+        from scenecheck import consent
+        released = consent.release_generation(bridge.current_grant(bpy.context.scene.session_uid).run_id,
+                                               spec_digest(spec), 30, "credits")
+        assert released.spec_digest == spec_digest(spec)
+        assert consent.generation_budget()["reserved"] == 30
         bridge.revoke()
 
         scene = bpy.context.scene
