@@ -130,7 +130,8 @@ def _resources(path, data, doc, limits):
 def _geometry(doc, buffers, limits):
     views = doc.get("bufferViews", [])
     accessors = doc.get("accessors", [])
-    component = {5121: (1, "B"), 5123: (2, "H"), 5125: (4, "I"), 5126: (4, "f")}
+    component = {5120: (1, "b"), 5121: (1, "B"), 5122: (2, "h"),
+                 5123: (2, "H"), 5125: (4, "I"), 5126: (4, "f")}
     vector = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
     def decoded(index):
@@ -180,6 +181,24 @@ def _geometry(doc, buffers, limits):
             for vertex in vertices:
                 if any(not math.isfinite(value) or abs(value) > limits.max_dimension for value in vertex):
                     raise ValueError("Non-finite or excessive decoded bounds")
+            attributes = primitive.get("attributes", {})
+            if type(attributes) is not dict:
+                raise ValueError("Invalid mesh attributes")
+            targets = primitive.get("targets", [])
+            if type(targets) is not list:
+                raise ValueError("Invalid morph targets")
+            for group in (attributes, *targets):
+                if type(group) is not dict:
+                    raise ValueError("Invalid mesh or morph attributes")
+                for semantic, accessor_index in group.items():
+                    if semantic == "POSITION" and group is attributes:
+                        continue
+                    accessor, values = decoded(accessor_index)
+                    if len(values) != len(vertices):
+                        raise ValueError("Mesh attribute count differs from positions")
+                    if any(not math.isfinite(value) or abs(value) > limits.max_dimension
+                           for row in values for value in row):
+                        raise ValueError("Non-finite or excessive decoded attribute")
             if "indices" in primitive:
                 index_accessor, indices = decoded(primitive["indices"])
                 if index_accessor.get("type") != "SCALAR" or index_accessor.get("componentType") not in (5121, 5123, 5125):

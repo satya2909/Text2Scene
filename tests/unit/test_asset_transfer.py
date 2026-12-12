@@ -74,6 +74,33 @@ def test_decoded_geometry_rejects_nonfinite_and_malformed_layout(tmp_path):
     assert "layout" in validate_asset_file(path, AssetLimits(tmp_path)).reason
 
 
+def test_morph_and_other_attributes_are_checked_before_import(tmp_path):
+    import base64
+    import json
+    import struct
+    positions = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    normal = struct.pack("<9f", 0, 0, 1, 0, 0, 1, 0, 0, float("nan"))
+    raw = positions + normal
+    doc = {"asset": {"version": "2.0"},
+           "buffers": [{"uri": "data:application/octet-stream;base64," + base64.b64encode(raw).decode(), "byteLength": len(raw)}],
+           "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                           {"buffer": 0, "byteOffset": 36, "byteLength": 36}],
+           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                         {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"}],
+           "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}}]}]}
+    path = tmp_path / "morph.gltf"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert "decoded attribute" in validate_asset_file(path, AssetLimits(tmp_path, max_polygons=10)).reason
+    doc["meshes"][0]["primitives"][0]["attributes"] = {"POSITION": 0}
+    doc["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 1}]
+    doc["accessors"][1]["count"] = 100_000_000
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert "excessive accessor" in validate_asset_file(path, AssetLimits(tmp_path, max_polygons=10)).reason
+    doc["accessors"][1]["count"] = 3
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert "decoded attribute" in validate_asset_file(path, AssetLimits(tmp_path, max_polygons=10)).reason
+
+
 def test_glb_external_dependency_is_reported(tmp_path):
     import json
     import struct
