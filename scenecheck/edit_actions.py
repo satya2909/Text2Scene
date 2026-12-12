@@ -270,9 +270,33 @@ def _keyframe_mutation(obj, action):
     return _Mutation("frames", read, write, desired, lambda values: values[::3])
 
 
-def _prepare(scene, action, animated):
+def _prepare(scene, action, animated, assets=None):
     if action.type == "asset_placement":
-        raise ValueError("Asset placement requires a validated asset importer")
+        if assets is None or action.target not in assets:
+            raise ValueError("Asset placement requires a validated asset importer")
+        from .asset_import import import_asset, place_asset
+        asset, spec, limits = assets[action.target]
+        state = {"imported": None}
+
+        def read():
+            imported = state["imported"]
+            return () if imported is None else (tuple(imported.root.location), tuple(imported.root.rotation_euler), tuple(imported.root.scale))
+
+        def write(value):
+            if value == ():
+                imported = state["imported"]
+                if imported is not None:
+                    import bpy
+                    for obj in (*imported.objects, imported.root):
+                        bpy.data.objects.remove(obj, do_unlink=True)
+                    bpy.data.collections.remove(imported.collection)
+                    state["imported"] = None
+            else:
+                imported = import_asset(scene, asset, spec, limits)
+                state["imported"] = imported
+                place_asset(scene, imported, value)
+
+        return _Mutation("transform", read, write, lambda _old: action.value)
 
     obj = _resolve(scene, action.target)
     _require_editable(obj)
@@ -304,7 +328,7 @@ def _prepare(scene, action, animated):
     return _property_mutation(animated, obj.data, name, action.value)
 
 
-def apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan) -> EditResult:
+def apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan, assets=None) -> EditResult:
     """Apply a plan in order and report actual Blender values before and after.
 
     The caller supplies an isolated scene loaded from a disposable .blend copy.
@@ -320,7 +344,7 @@ def apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan) -> EditResult:
     prepared = []
     for index, action in enumerate(plan.actions, 1):
         try:
-            prepared.append(_prepare(scene, action, animated))
+            prepared.append(_prepare(scene, action, animated, assets))
         except ValueError as error:
             raise ValueError(f"Action {index} on {action.target!r}: {error}") from error
 

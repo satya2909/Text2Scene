@@ -2,6 +2,7 @@ from pathlib import Path
 import pytest
 
 from scenecheck.asset_transfer import _NoRedirect, checked_run_directory, download_glb
+from scenecheck.asset_import import AssetLimits, validate_asset_file
 
 
 def test_directory_confined_and_symlinks_rejected(tmp_path):
@@ -39,3 +40,17 @@ def test_redirect_rejected_before_off_host_get(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         download_glb("https://assets.meshy.ai/model.glb?token=private", tmp_path / "model.glb")
     assert calls == ["https://assets.meshy.ai/model.glb?token=private"]
+
+
+def test_gltf_validation_rejects_missing_texture_and_nonfinite_bounds(tmp_path):
+    import json
+    root = tmp_path / "run"
+    root.mkdir()
+    path = root / "asset.gltf"
+    doc = {"asset": {"version": "2.0"}, "images": [{"uri": "missing.png"}]}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert "Missing texture" in validate_asset_file(path, AssetLimits(root)).reason
+    doc = {"asset": {"version": "2.0"}, "accessors": [{"min": [float("nan")]}]}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert "Non-finite" in validate_asset_file(path, AssetLimits(root)).reason
+    assert not validate_asset_file(tmp_path / "outside.gltf", AssetLimits(root)).valid

@@ -55,6 +55,7 @@ class PreviewRun:
     snapshot_sha256: str = ""
     subjects: list[str] = field(default_factory=list)
     verification: dict | None = None
+    assets: dict = field(default_factory=dict)
 
 
 _run: PreviewRun | None = None
@@ -181,7 +182,8 @@ def _launch(run):
     index = len(run.variations)
     request = run.root / f"request-{index}.json"
     data = {"schema_version": SCHEMA_VERSION, "index": index, "scene": run.scene_name, "render_paths": run.render_paths,
-            "frames": run.frames, "plan": run.plans[index], "budget": asdict(run.budget), "source_path": run.source_path}
+            "frames": run.frames, "plan": run.plans[index], "budget": asdict(run.budget), "source_path": run.source_path,
+            "assets": run.assets}
     request.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     run.child = launch_worker(run.binary, request)
 
@@ -279,7 +281,7 @@ def _portable_render_template(scene):
     return directory.replace("{", "{{").replace("}", "}}") + template[2:]
 
 
-def preview_variations(plans: list[EditPlan], frames: list[int], budget: PreviewBudget) -> PreviewRun:
+def preview_variations(plans: list[EditPlan], frames: list[int], budget: PreviewBudget, assets: dict | None = None) -> PreviewRun:
     import bpy
     global _run
     if not isinstance(budget, PreviewBudget) or not 1 <= len(plans) <= 2:
@@ -310,6 +312,42 @@ def preview_variations(plans: list[EditPlan], frames: list[int], budget: Preview
                                    for s in bpy.data.scenes if s.library is None})
     _run = run
     try:
+        if assets:
+            from .asset_import import AssetLimits, validate_asset_file, _gltf_document, _contained
+            from .providers.meshy import AssetFile
+            from .asset_contracts import AssetSpec
+            from urllib.parse import unquote, urlparse
+            for asset_id, item in assets.items():
+                if (type(asset_id) is not str or type(item) is not tuple or len(item) != 3
+                        or type(item[0]) is not AssetFile or type(item[1]) is not AssetSpec or type(item[2]) is not AssetLimits):
+                    raise ValueError("Invalid preview asset input")
+                asset, spec, limits = item
+                checked = validate_asset_file(asset.path, limits)
+                if not checked.valid or checked.sha256 != asset.sha256:
+                    raise ValueError(checked.reason if not checked.valid else "Asset hash mismatch")
+                folder = root / f"asset-{len(run.assets)}"
+                folder.mkdir()
+                destination = folder / ("asset" + asset.path.suffix.lower())
+                with asset.path.open("rb") as source, destination.open("xb") as target:
+                    shutil.copyfileobj(source, target, length=1024 * 1024)
+                if digest_file(destination) != asset.sha256:
+                    raise ValueError("Asset changed during staging")
+                if destination.suffix == ".gltf":
+                    document = _gltf_document(asset.path, asset.path.read_bytes())
+                    for entry in [*document.get("buffers", []), *document.get("images", [])]:
+                        uri = entry.get("uri")
+                        if uri and not uri.startswith("data:"):
+                            relative = Path(unquote(urlparse(uri).path))
+                            original = _contained(asset.path.parent / relative, limits.run_directory)
+                            staged = folder / relative
+                            staged.parent.mkdir(parents=True, exist_ok=True)
+                            if not staged.exists():
+                                shutil.copyfile(original, staged)
+                record = asdict(asset)
+                record["path"] = str(destination)
+                run.assets[asset_id] = {"asset": record, "spec": asdict(spec),
+                                        "limits": {"max_bytes": limits.max_bytes, "max_polygons": limits.max_polygons,
+                                                   "max_dimension": limits.max_dimension}}
         require_safe_snapshot()
         if bpy.app.handlers.frame_change_pre or bpy.app.handlers.frame_change_post:
             raise ValueError("Preview unavailable while live frame-change handlers are registered")

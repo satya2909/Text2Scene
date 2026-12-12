@@ -20,6 +20,9 @@ from scenecheck.contracts import SCHEMA_VERSION
 from scenecheck.edit_actions import apply_edit_plan
 from scenecheck.edit_plan import parse_edit_plan
 from scenecheck.preview import PreviewBudget, digest_file, plan_digest, require_new_output
+from scenecheck.asset_contracts import AssetSpec
+from scenecheck.asset_import import AssetLimits
+from scenecheck.providers.meshy import AssetFile
 
 
 def render(scene, frame, path, budget):
@@ -62,7 +65,17 @@ def work(root, request):
     bpy.ops.wm.open_mainfile(filepath=str(root / "snapshot.blend"), use_scripts=False, load_ui=False)
     scene = next(s for s in bpy.data.scenes if s.name_full == request["scene"])
     bpy.context.window.scene = scene
-    changes = apply_edit_plan(scene, plan)
+    assets = {}
+    for asset_id, item in request.get("assets", {}).items():
+        if type(item) is not dict or item.keys() != {"asset", "spec", "limits"}:
+            raise ValueError("Invalid preview asset manifest")
+        record = dict(item["asset"])
+        record["path"] = Path(record["path"])
+        asset = AssetFile(**record)
+        spec = AssetSpec(**item["spec"])
+        limits = AssetLimits(root, **item["limits"])
+        assets[asset_id] = (asset, spec, limits)
+    changes = apply_edit_plan(scene, plan, assets)
     # Promoted bytes can be placed in any directory. Preserve resolved asset and output locations.
     bpy.ops.file.make_paths_absolute()
     for name, filepath in request["render_paths"].items():
