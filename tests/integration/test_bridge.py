@@ -94,6 +94,10 @@ def test_bridge(tmp_path):
         assert request("audit_scene", args)["error"] == "consent_required"
         get = {"run_id": report["run_id"]}
         assert request("get_report", get)["result"] == report
+        (tmp_path / "granted").unlink()
+        (tmp_path / "grant").touch()
+        wait_file(tmp_path / "granted", process)
+        asyncio.run(check_companion_concurrency(port, token))
         (tmp_path / "revoke").touch()
         wait_file(tmp_path / "revoked", process)
         assert request("get_report", get)["error"] == "consent_required"
@@ -124,6 +128,36 @@ async def check_companion(port, token):
         assert json.loads(response.content[0].text)["result"]["ready"]
         refused = await session.call_tool("audit_scene", {"subject_names": [], "frame_limit": 1})
         assert refused.isError and "consent_required" in refused.content[0].text
+
+
+async def check_companion_concurrency(port, token):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    server = StdioServerParameters(command=sys.executable, args=["-m", "scenecheck.mcp_server"],
+                                 env={**os.environ, "SCENECHECK_PORT": str(port), "SCENECHECK_TOKEN": token})
+    async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as session:
+        await session.initialize()
+        audit = asyncio.create_task(session.call_tool("audit_scene", {"subject_names": ["Cube"], "frame_limit": 1}))
+        try:
+            for _ in range(100):
+                progress = await asyncio.wait_for(session.call_tool("get_progress", {"run_id": ""}), 3)
+                if progress.isError:
+                    await asyncio.sleep(.01)
+                    continue
+                data = json.loads(progress.content[0].text)
+                if data.get("result", {}).get("status") == "running":
+                    break
+                await asyncio.sleep(.01)
+            else:
+                raise AssertionError("Audit did not become active")
+            cancelled = await asyncio.wait_for(session.call_tool("cancel_operation", {"run_id": ""}), 3)
+            assert json.loads(cancelled.content[0].text)["result"]["status"] == "cancelled"
+            reply = await asyncio.wait_for(audit, 5)
+            assert reply.isError and "audit_cancelled" in reply.content[0].text
+        finally:
+            if not audit.done():
+                audit.cancel()
 
 
 def check_queued_grant():

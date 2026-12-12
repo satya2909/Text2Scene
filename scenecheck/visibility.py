@@ -160,7 +160,8 @@ def _measure_snapshot(scene, selected_names, evidence):
         return {**evidence, "reason": "isolated_evaluation_failed"}
 
 
-def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int) -> dict:
+def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int,
+                    *, live_frame_handlers: bool = False) -> dict:
     """Estimate framing from evaluated bounding boxes and the full camera frame.
 
     The evaluated frame comes from a temporary snapshot in a separate process.
@@ -203,7 +204,7 @@ def measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int
     if any(obj.mode == "EDIT" for obj in bpy.data.objects):
         return {**evidence, "reason": "live_edit_mode"}
     handlers = bpy.app.handlers
-    if handlers.frame_change_pre or handlers.frame_change_post:
+    if live_frame_handlers or handlers.frame_change_pre or handlers.frame_change_post:
         return {**evidence, "reason": "live_frame_change_handlers"}
 
     return _measure_snapshot(scene, selected_names, evidence)

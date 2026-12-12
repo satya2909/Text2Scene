@@ -27,7 +27,7 @@ def _frame_selection_reasons(frames, start, end, keyframes):
     return result
 
 
-def _subject_findings(scene, subjects, frames):
+def _subject_findings(scene, subjects, frames, live_frame_handlers=False):
     if not subjects:
         return []
     # A camera marker can provide a camera at a sampled frame even if the live frame has none.
@@ -36,7 +36,7 @@ def _subject_findings(scene, subjects, frames):
 
     findings = []
     for frame in frames:
-        evidence = measure_subject(scene, subjects, frame)
+        evidence = measure_subject(scene, subjects, frame, live_frame_handlers=live_frame_handlers)
         unknown = evidence["status"] == "unknown"
         framing = evidence["framing"]
         message = {
@@ -113,7 +113,7 @@ def _inspect_artifacts(scene, output_directory, start, end, source_file=None):
 
 def run_audit(
     scene: "bpy.types.Scene", subject_names: list[str], frame_limit: int, output_directory: Path | None,
-    *, source_file=None, on_phase=None,
+    *, source_file=None, on_phase=None, live_frame_handlers=False,
 ) -> AuditReport:
     """Audit read-only, optionally checking the declared PNGs and the output root for MP4s."""
     if on_phase:
@@ -156,7 +156,7 @@ def run_audit(
 
     if on_phase:
         on_phase("framing")
-    findings.extend(_subject_findings(scene, subjects, frames))
+    findings.extend(_subject_findings(scene, subjects, frames, live_frame_handlers))
     if on_phase:
         on_phase("artifacts")
     inventory["artifact_check"], artifact_findings = _inspect_artifacts(scene, output_directory, start, end, source_file)

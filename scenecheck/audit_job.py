@@ -8,7 +8,7 @@ import time
 
 from . import consent
 from .contracts import AuditReport, SCHEMA_VERSION, report_from_json
-from .preview import _cleanup, _stop, launch_worker
+from .preview import _cleanup, _stop, launch_worker, require_safe_snapshot
 
 
 @dataclass
@@ -75,6 +75,7 @@ def start(scene, subjects, frame_limit, output_root, grant):
     root = Path(tempfile.mkdtemp(prefix="scenecheck-audit-"))
     job = _job = AuditJob(grant.run_id, root, scene.session_uid)
     try:
+        require_safe_snapshot()
         snapshot = root / (Path(bpy.data.filepath).name if bpy.data.filepath else "snapshot.blend")
         if bpy.data.filepath and Path(bpy.data.filepath).is_file() and Path(bpy.data.filepath).stat().st_size > MAX_SNAPSHOT_BYTES:
             raise ValueError("Scene exceeds audit snapshot budget")
@@ -90,6 +91,7 @@ def start(scene, subjects, frame_limit, output_root, grant):
             "source": bpy.data.filepath, "render_path": scene.render.filepath,
             "snapshot": snapshot.name,
             "frame": scene.frame_current, "subframe": scene.frame_subframe,
+            "live_frame_handlers": bool(bpy.app.handlers.frame_change_pre or bpy.app.handlers.frame_change_post),
             "camera": scene.camera.name_full if scene.camera else None}), encoding="utf-8")
         job.child = launch_worker(bpy.app.binary_path, request)
         if not bpy.app.timers.is_registered(poll):

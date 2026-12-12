@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -72,10 +73,58 @@ def require_new_output(path):
         raise ValueError(f"Output already exists: {Path(path).name}")
 
 
+def _kill_windows_tree(pid):
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_void_p),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    if snapshot == ctypes.c_void_p(-1).value:
+        raise OSError(ctypes.get_last_error(), "Cannot enumerate worker descendants")
+    children = {}
+    entry = PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(entry)
+    try:
+        found = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            children.setdefault(entry.th32ParentProcessID, []).append(entry.th32ProcessID)
+            found = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+
+    def terminate(branch):
+        for child in children.get(branch, []):
+            terminate(child)
+        handle = kernel.OpenProcess(1, False, branch)
+        if handle:
+            try:
+                kernel.TerminateProcess(handle, 1)
+            finally:
+                kernel.CloseHandle(handle)
+    terminate(pid)
+
+
 def _cleanup(run):
     if run.child is not None:
         if run.child.poll() is None:
-            run.child.kill()
+            if getattr(run.child, "_scenecheck_group", False) and os.name == "nt":
+                _kill_windows_tree(run.child.pid)
+            elif getattr(run.child, "_scenecheck_group", False):
+                try:
+                    os.killpg(run.child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if run.child.poll() is None:
+                run.child.kill()
         run.child.wait(timeout=5)
         run.child = None
     if run.root.exists():
@@ -137,10 +186,20 @@ def _launch(run):
 
 def launch_worker(binary, request):
     worker = Path(__file__).with_name("preview_worker.py").resolve()
-    return subprocess.Popen([binary, "-b", "--factory-startup", "--disable-autoexec",
+    child = subprocess.Popen([binary, "-b", "--factory-startup", "--disable-autoexec",
                                   "-t", "2", "--python-exit-code", "1", "--python", str(worker),
                                   "--", str(request)], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=os.name != "nt",
+                                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    child._scenecheck_group = True
+    return child
+
+
+def require_safe_snapshot():
+    import bpy
+    if bpy.app.handlers.save_pre:
+        raise ValueError("Snapshot unavailable while live save_pre handlers are registered")
 
 
 def poll_child(run):
@@ -243,9 +302,13 @@ def preview_variations(plans: list[EditPlan], frames: list[int], budget: Preview
     run = PreviewRun(grant.run_id, root, frames, budget, plans=[asdict(EditPlan(())), *payloads],
                      scene_uid=scene.session_uid, scene_name=scene.name_full,
                      binary=bpy.app.binary_path, source_path=bpy.data.filepath,
-                     render_paths={s.name_full: _portable_render_template(s) for s in bpy.data.scenes})
+                     render_paths={s.name_full: _portable_render_template(s)
+                                   for s in bpy.data.scenes if s.library is None})
     _run = run
     try:
+        require_safe_snapshot()
+        if bpy.app.handlers.frame_change_pre or bpy.app.handlers.frame_change_post:
+            raise ValueError("Preview unavailable while live frame-change handlers are registered")
         if run.source_path and Path(run.source_path).is_file():
             source = Path(run.source_path)
             if source.stat().st_size * (len(run.plans) + 1) > budget.max_bytes:

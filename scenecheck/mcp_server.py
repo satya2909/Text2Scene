@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import anyio
 
 from mcp.server.fastmcp import FastMCP
 
@@ -13,7 +14,7 @@ from .rpc import MAX_REQUEST, MAX_RESPONSE, RPC_TIMEOUT
 server = FastMCP("SceneCheck")
 
 
-def _call(operation, arguments):
+def _call_sync(operation, arguments):
     try:
         port = int(os.environ["SCENECHECK_PORT"])
         token = os.environ["SCENECHECK_TOKEN"]
@@ -41,46 +42,50 @@ def _call(operation, arguments):
     return response
 
 
+async def _call(operation, arguments):
+    return await anyio.to_thread.run_sync(_call_sync, operation, arguments)
+
+
 @server.tool()
-def get_status() -> dict:
+async def get_status() -> dict:
     """Check the local Blender connection."""
-    return _call("get_status", {})
+    return await _call("get_status", {})
 
 
 @server.tool()
-def audit_scene(subject_names: list[str], frame_limit: int) -> dict:
+async def audit_scene(subject_names: list[str], frame_limit: int) -> dict:
     """Run the audit authorized in Blender, with up to 16 sampled frames."""
-    return _call("audit_scene", {"subject_names": subject_names, "frame_limit": frame_limit})
+    return await _call("audit_scene", {"subject_names": subject_names, "frame_limit": frame_limit})
 
 
 @server.tool()
-def get_report(run_id: str) -> dict:
+async def get_report(run_id: str) -> dict:
     """Read an authorized report from this Blender session."""
-    return _call("get_report", {"run_id": run_id})
+    return await _call("get_report", {"run_id": run_id})
 
 
 @server.tool()
-def get_media(run_id: str, name: str) -> dict:
+async def get_media(run_id: str, name: str) -> dict:
     """Read a file listed in this audit's allowed_media. Returns MIME type and base64 data."""
-    return _call("get_media", {"run_id": run_id, "name": name})
+    return await _call("get_media", {"run_id": run_id, "name": name})
 
 
 @server.tool()
-def preview_variations(run_id: str, plans: list[dict], frames: list[int]) -> dict:
+async def preview_variations(run_id: str, plans: list[dict], frames: list[int]) -> dict:
     """Start one or two typed variations plus the original. Empty frames selects three samples."""
-    return _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames})
+    return await _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames})
 
 
 @server.tool()
-def get_progress(run_id: str) -> dict:
+async def get_progress(run_id: str) -> dict:
     """Read status, approved media names and progress. An empty run ID polls the active hosted audit."""
-    return _call("get_progress", {"run_id": run_id})
+    return await _call("get_progress", {"run_id": run_id})
 
 
 @server.tool()
-def cancel_operation(run_id: str) -> dict:
+async def cancel_operation(run_id: str) -> dict:
     """Cancel the authorized operation. An empty run ID selects the active hosted audit."""
-    return _call("cancel_operation", {"run_id": run_id})
+    return await _call("cancel_operation", {"run_id": run_id})
 
 
 def main():

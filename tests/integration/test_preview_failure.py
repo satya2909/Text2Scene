@@ -1,11 +1,38 @@
 """Verify preview subprocess supervision independently of Blender's renderer."""
 import subprocess
+import os
 import sys
 import time
 
 import pytest
 
 from scenecheck.preview import PreviewBudget, PreviewRun, poll_child, require_new_output
+
+
+def test_cancel_kills_nested_visibility_process_before_temp_cleanup(tmp_path):
+    from scenecheck.preview import _stop
+    marker = tmp_path.parent / (tmp_path.name + "-orphan")
+    child_code = ("import pathlib,time; time.sleep(2); pathlib.Path(" + repr(str(marker)) + ").write_text('orphan')")
+    parent_code = ("import pathlib,subprocess,sys,time; subprocess.Popen([sys.executable,'-c'," +
+                   repr(child_code) + "]); pathlib.Path('ready').write_text('yes'); time.sleep(60)")
+    run = PreviewRun("run", tmp_path / "audit", [1], PreviewBudget())
+    run.root.mkdir()
+    run.child = subprocess.Popen([sys.executable, "-c", parent_code], cwd=run.root,
+                                 start_new_session=os.name != "nt",
+                                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    run.child._scenecheck_group = True
+    try:
+        deadline = time.monotonic() + 5
+        while not (run.root / "ready").exists():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        _stop(run, "cancelled", "test")
+        time.sleep(2.3)
+        assert not marker.exists() and not run.root.exists() and run.cleaned
+    finally:
+        if run.child and run.child.poll() is None:
+            run.child.kill()
+        marker.unlink(missing_ok=True)
 
 
 def test_timeout_cleans_child_and_partial_files(tmp_path):

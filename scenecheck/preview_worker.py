@@ -60,13 +60,13 @@ def work(root, request):
     plan = parse_edit_plan(request["plan"])
     budget = PreviewBudget(**request["budget"])
     bpy.ops.wm.open_mainfile(filepath=str(root / "snapshot.blend"), use_scripts=False, load_ui=False)
-    scene = bpy.data.scenes[request["scene"]]
+    scene = next(s for s in bpy.data.scenes if s.name_full == request["scene"])
     bpy.context.window.scene = scene
     changes = apply_edit_plan(scene, plan)
     # Promoted bytes can be placed in any directory. Preserve resolved asset and output locations.
     bpy.ops.file.make_paths_absolute()
     for name, filepath in request["render_paths"].items():
-        bpy.data.scenes[name].render.filepath = filepath
+        next(s for s in bpy.data.scenes if s.name_full == name).render.filepath = filepath
     blend = root / f"v{index}.blend"
     require_new_output(blend)
     if bpy.ops.wm.save_as_mainfile(filepath=str(blend), copy=True, relative_remap=False) != {"FINISHED"}:
@@ -92,7 +92,7 @@ def audit(root, request):
     if type(request["schema_version"]) is not int or request["schema_version"] != SCHEMA_VERSION:
         raise ValueError("Unsupported audit schema")
     bpy.ops.wm.open_mainfile(filepath=str(root / request["snapshot"]), use_scripts=False, load_ui=False)
-    scene = bpy.data.scenes[request["scene"]]
+    scene = next(s for s in bpy.data.scenes if s.name_full == request["scene"])
     bpy.context.window.scene = scene
     scene.frame_set(request["frame"], subframe=request["subframe"])
     scene.camera = scene.objects.get(request["camera"]) if request["camera"] else None
@@ -100,6 +100,7 @@ def audit(root, request):
     scene.render.filepath = request["render_path"]
     report = run_audit(scene, request["subjects"], request["frame_limit"], output,
                        source_file=request["source"],
+                       live_frame_handlers=request.get("live_frame_handlers", False),
                        on_phase=lambda phase: (root / "phase").write_text(phase, encoding="ascii"))
     report.inventory["render_settings"]["filepath"] = request["render_path"]
     (root / "report.json").write_text(report_to_json(report), encoding="utf-8")
