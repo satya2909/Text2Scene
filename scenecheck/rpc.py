@@ -105,6 +105,7 @@ class BridgeHandle:
         self._report = None
         self._audit_reply = None
         self._asset_search_subject = None
+        self._asset_download_job = None
 
     def allow_next_audit(self):
         """Grant one hosted analysis run for the current scene."""
@@ -129,6 +130,20 @@ class BridgeHandle:
             raise ValueError("Start a run and enter a search subject")
         with self.queue_lock:
             self._asset_search_subject = subject.strip().lower()
+
+    def authorize_generation(self, digest, max_cost):
+        """Called only by the Blender operator after showing Meshy and its cost."""
+        import bpy
+        grant = self.current_grant(bpy.context.scene.session_uid)
+        if grant is None:
+            raise ValueError("Start a run first")
+        return consent.approve_generation(grant.run_id, digest, max_cost, "credits")
+
+    def authorize_asset_download(self, job_id):
+        import bpy
+        if self.current_grant(bpy.context.scene.session_uid) is None or not job_id:
+            raise ValueError("Start a run and enter a job ID")
+        self._asset_download_job = job_id
 
     def share_preview(self, run_id, index):
         """Only called after the user reviews the listed images in Blender."""
@@ -160,6 +175,7 @@ class BridgeHandle:
             self._audit_allowed = grant is not None and grant.mode == "hosted"
             self._report = None
             self._asset_search_subject = None
+            self._asset_download_job = None
 
     def submit(self, request):
         if not isinstance(request, dict):
@@ -173,7 +189,7 @@ class BridgeHandle:
         operation = request.get("operation")
         if operation not in ("get_status", "audit_scene", "get_report", "get_media",
                               "preview_variations", "get_progress", "cancel_operation",
-                              "consume_asset_search"):
+                              "consume_asset_search", "consume_generation", "consume_asset_download"):
             return _error("unknown_operation")
         args = request.get("arguments")
         if not isinstance(args, dict):
@@ -241,6 +257,22 @@ class BridgeHandle:
                 return _error("consent_required")
             self._asset_search_subject = None
             return _result({"run_id": grant.run_id, "provider": "Poly Haven"})
+        if operation == "consume_generation":
+            from dataclasses import asdict
+            if set(args) != {"digest", "amount", "unit"} or args["unit"] != "credits":
+                return _error("invalid_arguments")
+            try:
+                approved = consent.release_generation(grant.run_id, args["digest"], args["amount"], args["unit"])
+            except (TypeError, ValueError):
+                return _error("generation_approval_required")
+            value = asdict(approved)
+            value["expires_at"] = approved.expires_at.isoformat()
+            return _result(value)
+        if operation == "consume_asset_download":
+            if set(args) != {"job_id"} or args["job_id"] != self._asset_download_job:
+                return _error("download_approval_required")
+            self._asset_download_job = None
+            return _result({"job_id": args["job_id"]})
         if grant.mode != "hosted":
             return _error("consent_required")
         if operation in ("preview_variations", "get_progress", "cancel_operation"):

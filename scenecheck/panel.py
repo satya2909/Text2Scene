@@ -16,6 +16,8 @@ from .edit_plan import parse_edit_plan
 from . import consent, get_bridge, get_bridge_error
 from .contracts import report_to_json
 from .providers.polyhaven import API_CREDIT
+from .asset_contracts import AssetSpec
+from .providers.meshy import spec_digest
 
 
 _latest = None
@@ -180,6 +182,78 @@ class SCENECHECK_OT_authorize_asset_search(bpy.types.Operator):
     def execute(self, context):
         try:
             get_bridge().authorize_asset_search(self.subject)
+        except (AttributeError, ValueError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_approve_generation(bpy.types.Operator):
+    """Approve one Meshy task for a reviewed exact specification digest"""
+
+    bl_idname = "scenecheck.approve_generation"
+    bl_label = "Approve One Meshy Generation"
+
+    subject: StringProperty(name="Asset subject", options={"SKIP_SAVE"})
+    style: StringProperty(name="Style", options={"SKIP_SAVE"})
+    target_dimensions_json: StringProperty(name="Target dimensions [x,y,z] m", default="[1,1,1]",
+                                           options={"SKIP_SAVE"})
+    intended_use: StringProperty(name="Intended use (optional)", options={"SKIP_SAVE"})
+    max_cost: IntProperty(name="Maximum credits", default=30, min=1, max=1000, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        bridge = get_bridge()
+        return context.scene is not None and bridge is not None and bridge.current_grant(context.scene.session_uid) is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=470)
+
+    def draw(self, context):
+        self.layout.label(text="Send one targeted prompt to Meshy and start a paid task?")
+        self.layout.label(text="Meshy 7.5, standard geometry, 2K texture: estimate 30 credits.")
+        self.layout.label(text="Pro plan or higher and available credits are required.")
+        self.layout.label(text="Enter the exact specification shown by the estimate tool.")
+        self.layout.prop(self, "subject")
+        self.layout.prop(self, "style")
+        self.layout.prop(self, "target_dimensions_json")
+        self.layout.prop(self, "intended_use")
+        self.layout.prop(self, "max_cost")
+
+    def execute(self, context):
+        try:
+            spec = AssetSpec(self.subject, self.style, tuple(json.loads(self.target_dimensions_json)),
+                             self.intended_use or None)
+            get_bridge().authorize_generation(spec_digest(spec), self.max_cost)
+        except (AttributeError, ValueError, TypeError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class SCENECHECK_OT_authorize_asset_download(bpy.types.Operator):
+    """Approve one bounded Meshy result download"""
+
+    bl_idname = "scenecheck.authorize_asset_download"
+    bl_label = "Allow One Meshy Download"
+
+    job_id: StringProperty(name="Meshy job ID", options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        bridge = get_bridge()
+        return context.scene is not None and bridge is not None and bridge.current_grant(context.scene.session_uid) is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=440)
+
+    def draw(self, context):
+        self.layout.label(text="Download one Meshy GLB to a local run directory (64 MiB limit)?")
+        self.layout.prop(self, "job_id")
+
+    def execute(self, context):
+        try:
+            get_bridge().authorize_asset_download(self.job_id)
         except (AttributeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -461,6 +535,10 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
                 search.label(text=API_CREDIT)
                 search.label(text="One search sends your subject to Poly Haven.")
                 search.operator(SCENECHECK_OT_authorize_asset_search.bl_idname)
+                generation = layout.box()
+                generation.label(text="Meshy generation: estimate 30 credits")
+                generation.operator(SCENECHECK_OT_approve_generation.bl_idname)
+                generation.operator(SCENECHECK_OT_authorize_asset_download.bl_idname)
             if active:
                 layout.operator(SCENECHECK_OT_end_run.bl_idname)
         if error := get_bridge_error():
@@ -513,6 +591,7 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
 
 
 _CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_authorize_asset_search,
+            SCENECHECK_OT_approve_generation, SCENECHECK_OT_authorize_asset_download,
             SCENECHECK_OT_end_run, SCENECHECK_OT_copy_connection,
             SCENECHECK_OT_local_preview, SCENECHECK_OT_cancel, SCENECHECK_OT_save_copy, SCENECHECK_OT_share_preview,
             SCENECHECK_OT_export_report, SCENECHECK_PT_audit)

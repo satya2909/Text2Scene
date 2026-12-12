@@ -1,9 +1,12 @@
 """Ephemeral Blender-side consent. Only the active run may release data or approve a copy."""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import hashlib
 import re
+import secrets
+import math
 from typing import Literal
 
 from .contracts import AuditReport, new_run_id
@@ -31,10 +34,21 @@ class SaveGrant:
     destination: str
 
 
+@dataclass(frozen=True)
+class GenerationGrant:
+    run_id: str
+    spec_digest: str
+    max_cost: float
+    unit: str
+    expires_at: datetime
+    nonce: str
+
+
 _active: RunGrant | None = None
 _save: SaveGrant | None = None
 _preview_names: set[str] = set()
 _media: dict[str, tuple[str, bytes]] = {}
+_generation: dict[str, GenerationGrant] = {}
 
 
 def end_run() -> None:
@@ -42,6 +56,44 @@ def end_run() -> None:
     _active = _save = None
     _media.clear()
     _preview_names.clear()
+    _generation.clear()
+
+
+def approve_generation(run_id: str, spec_digest: str, max_cost: float, unit: str) -> GenerationGrant:
+    """Issue a single-use, five-minute permit from a Blender UI action."""
+    if _active is None or run_id != _active.run_id:
+        raise ValueError("Run expired")
+    if not re.fullmatch(r"[0-9a-f]{64}", spec_digest):
+        raise ValueError("Expected a SHA-256 specification digest")
+    if type(max_cost) not in (int, float) or not math.isfinite(max_cost) or max_cost <= 0:
+        raise ValueError("Maximum cost must be positive")
+    if unit != "credits":
+        raise ValueError("Meshy approvals use credits")
+    grant = GenerationGrant(run_id, spec_digest, float(max_cost), unit,
+                            datetime.now(timezone.utc) + timedelta(minutes=5), secrets.token_urlsafe(24))
+    _generation[grant.nonce] = grant
+    return grant
+
+
+def register_generation_grant(grant: GenerationGrant) -> None:
+    """Companion registers only a permit received through the authenticated Blender RPC."""
+    _generation[grant.nonce] = grant
+
+
+def consume_generation(grant: GenerationGrant, digest: str, amount: float, unit: str) -> None:
+    if (not isinstance(grant, GenerationGrant) or _generation.get(grant.nonce) != grant
+            or grant.spec_digest != digest or grant.unit != unit or amount > grant.max_cost
+            or datetime.now(timezone.utc) >= grant.expires_at):
+        raise ValueError("Generation approval missing, changed, expired or over budget")
+    del _generation[grant.nonce]
+
+
+def release_generation(run_id: str, digest: str, amount: float, unit: str) -> GenerationGrant:
+    """Release one Blender-approved permit to the companion after exact checks."""
+    grant = next((item for item in _generation.values()
+                  if item.run_id == run_id and item.spec_digest == digest), None)
+    consume_generation(grant, digest, amount, unit)
+    return grant
 
 
 def begin_run(mode: MediaMode, allowed_media: list[str]) -> RunGrant:
