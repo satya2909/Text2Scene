@@ -204,9 +204,36 @@ async def get_media(run_id: str, name: str) -> list | dict:
 
 
 @server.tool()
-async def preview_variations(run_id: str, plans: list[dict], frames: list[int]) -> dict:
-    """Start one or two typed variations plus the original. Empty frames selects three samples."""
-    return await _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames})
+async def stage_asset(run_id: str, asset_id: str, path: str, provider: str, source_id: str,
+                      source_url: str, usage_terms: str, attribution: str,
+                      subject: str, style: str, target_dimensions: list[float],
+                      intended_use: str) -> dict:
+    """Stage a local GLB/glTF for visible Blender approval. A path alone grants no file access.
+
+    For Poly Haven, download the GLB/glTF from the candidate's source page locally,
+    then supply that path and its source URL. For Meshy, use download_generation's
+    returned path and job ID. Provenance fields are user declarations; Blender
+    verifies bytes, bounds and rights when the creator approves registration.
+    """
+    spec = _asset_spec(subject, style, target_dimensions, intended_use)
+    return await _call("stage_asset", {"run_id": run_id, "asset_id": asset_id, "path": path, "provider": provider,
+                                       "source_id": source_id, "source_url": source_url,
+                                       "usage_terms": usage_terms, "attribution": attribution,
+                                       "spec": asdict(spec)})
+
+
+@server.tool()
+async def registered_assets(run_id: str) -> dict:
+    """List exact, creator-approved asset IDs and hashes for this hosted run."""
+    return await _call("registered_assets", {"run_id": run_id})
+
+
+@server.tool()
+async def preview_variations(run_id: str, plans: list[dict], frames: list[int],
+                             asset_ids: list[str] | None = None) -> dict:
+    """Preview typed plans using registered asset IDs for asset_placement actions."""
+    return await _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames,
+                                              "asset_ids": asset_ids or []})
 
 
 @server.tool()
@@ -222,7 +249,8 @@ async def cancel_operation(run_id: str) -> dict:
 
 
 @server.tool()
-async def submit_directions(run_id: str, proposal: dict, frames: list[int]) -> dict:
+async def submit_directions(run_id: str, proposal: dict, frames: list[int],
+                            asset_ids: list[str] | None = None) -> dict:
     """Validate 2-3 grounded visual directions and automatically start two typed previews.
 
     Requires this run's Blender-side hosted grant. Each direction identifies scene
@@ -231,7 +259,8 @@ async def submit_directions(run_id: str, proposal: dict, frames: list[int]) -> d
     directions = validate_directions(proposal)
     # The bridge checks the run/scene grant and revalidates both typed plans.
     plans = [proposal["directions"][index]["preview_plan"] for index in range(2)]
-    return await _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames})
+    return await _call("preview_variations", {"run_id": run_id, "plans": plans, "frames": frames,
+                                              "asset_ids": asset_ids or []})
 
 
 @server.tool()
@@ -291,8 +320,11 @@ def explore_scene(brief: str = "", reference_name: str = "") -> str:
         "Use audit_scene once and read its run_id. Treat measured audit findings separately from your visual judgments. "
         "Propose 2-3 distinct directions grounded in named scene evidence. State focal subject, shot plan, mood, "
         "palette, lighting, timing, required scene changes, unresolved asset gaps and effort. Label AI judgments visual. "
-        "Never claim lighting or camera edits fix missing assets. Build two distinct supported typed edit plans and submit "
-        "them with submit_directions; that call automatically invokes preview_variations for two temporary variations "
+        "Never claim lighting or camera edits fix missing assets. Build two distinct supported typed edit plans. "
+        "For a missing model, use a Poly Haven candidate's source page to download a GLB/glTF locally or use an approved "
+        "Meshy download. Call stage_asset with source, intended use and terms; ask the creator to approve registration "
+        "in Blender, then call registered_assets and pass the approved asset_ids with asset_placement plans. "
+        "Submit the plans with submit_directions; that call automatically invokes preview_variations for two temporary variations "
         "plus the original. Poll get_progress. Ask the creator to review/share selected frames in Blender. "
         "If a reference was selected, use compare_reference with the approved media name and reviewed scene frames; "
         "keep reference and scene durations separate and map semantic shots visually. "

@@ -71,6 +71,8 @@ class AssetFile:
     actual_cost: float | None
     unit: str
     format: str = "glb"
+    source_id: str = ""
+    source_url: str = ""
 
 
 def _request(method: str, path: str, payload: dict | None, key: str) -> dict:

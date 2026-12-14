@@ -22,6 +22,22 @@ def test_submit_directions_starts_two_previews(monkeypatch):
     assert len(calls[0][1]["plans"]) == 2
 
 
+def test_public_asset_registration_and_preview_arguments(monkeypatch):
+    calls = []
+    async def fake_call(operation, arguments):
+        calls.append((operation, arguments))
+        return {"result": {"asset_id": "candidate", "status": "running"}}
+    monkeypatch.setattr(mcp_server, "_call", fake_call)
+    asyncio.run(mcp_server.stage_asset("run", "candidate", "C:/model.glb", "Poly Haven", "rock",
+                                      "https://polyhaven.com/a/rock", "CC0", "", "rock", "realistic",
+                                      [1, 1, 1], "local scene"))
+    asyncio.run(mcp_server.registered_assets("run"))
+    asyncio.run(mcp_server.preview_variations("run", [], [1], ["candidate"]))
+    assert [operation for operation, _ in calls] == ["stage_asset", "registered_assets", "preview_variations"]
+    assert calls[-1][1]["asset_ids"] == ["candidate"]
+    assert calls[0][1]["spec"]["intended_use"] == "local scene"
+
+
 def test_local_only_cannot_start_hosted_flow(monkeypatch):
     async def denied(operation, arguments):
         raise ValueError("consent_required")

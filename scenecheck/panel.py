@@ -396,6 +396,45 @@ class SCENECHECK_OT_review_asset_rights(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class SCENECHECK_OT_register_asset(bpy.types.Operator):
+    """Approve one staged local asset and rights decision for this run."""
+
+    bl_idname = "scenecheck.register_asset"
+    bl_label = "Review and Register Asset"
+
+    @classmethod
+    def poll(cls, context):
+        bridge = get_bridge()
+        return bridge is not None and bridge.current_asset_offer(context.scene.session_uid) is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=700)
+
+    def draw(self, context):
+        offer = get_bridge().current_asset_offer(context.scene.session_uid)
+        if not offer:
+            return
+        for label, value in (("Asset ID", offer["asset_id"]), ("Local file", offer["path"]),
+                             ("Claimed source", offer["provider"] + " / " + offer["source_id"]),
+                             ("Source URL", offer["source_url"]),
+                             ("Intended use", offer["spec"]["intended_use"]),
+                             ("Terms", offer["usage_terms"]),
+                             ("Attribution", offer["attribution"] or "None")):
+            self.layout.label(text=label + ":")
+            for line in wrap(value, width=75):
+                self.layout.label(text=line)
+        self.layout.label(text="Approval copies validated bytes into this run and binds their SHA-256.")
+
+    def execute(self, context):
+        try:
+            result = get_bridge().approve_asset_registration()
+        except ValueError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Registered {result['asset_id']} ({result['sha256'][:12]})")
+        return {"FINISHED"}
+
+
 class SCENECHECK_OT_save_copy(bpy.types.Operator):
     bl_idname = "scenecheck.save_copy"
     bl_label = "Approve and Save Reviewed Copy"
@@ -419,6 +458,8 @@ class SCENECHECK_OT_save_copy(bpy.types.Operator):
                 self.layout.label(text=f"Asset SHA-256: {review.file_sha256}")
                 for line in wrap(f"Use: {review.intended_use}; terms: {review.usage_terms}; attribution: {review.attribution}", width=75):
                     self.layout.label(text=line)
+            if any("{blend_name}" in value for value in run.render_paths.values()):
+                self.layout.label(text="Render paths use {blend_name}; the saved copy's name changes their output.", icon="INFO")
             self.layout.prop(self, "destination")
 
     def execute(self, context):
@@ -623,6 +664,8 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
                 else:
                     generation.label(text="Estimate an asset with the connected assistant first.")
                 generation.operator(SCENECHECK_OT_authorize_asset_download.bl_idname)
+                if bridge.current_asset_offer(context.scene.session_uid):
+                    generation.operator(SCENECHECK_OT_register_asset.bl_idname)
                 generation.operator(SCENECHECK_OT_review_asset_rights.bl_idname)
             if active:
                 layout.operator(SCENECHECK_OT_end_run.bl_idname)
@@ -662,16 +705,26 @@ class SCENECHECK_PT_audit(bpy.types.Panel):
         coverage.label(text="Reference and AI directions: hosted run only" if consent.current_run().mode == "local"
                        else "Reference comparison requires reviewed frames")
 
-        findings = sorted(report.findings, key=lambda item: _SEVERITY_ORDER[item.severity])
+        findings = sorted(report.findings, key=lambda item: (item.id.startswith("artifact."),
+                                                              _SEVERITY_ORDER[item.severity]))
         layout.label(text=f"Findings ({len(findings)})")
-        for finding in findings[:_FINDINGS_LIMIT]:
+        groups = {}
+        for finding in findings:
+            groups.setdefault((finding.id, finding.severity, finding.message), []).append(finding)
+        for (_, _, _), related in list(groups.items())[:_FINDINGS_LIMIT]:
+            finding = related[0]
             box = layout.box()
             status = "Unknown" if finding.evidence.get("status") == "unknown" else finding.severity.title()
-            frames = ", ".join(map(str, finding.frames))
+            all_frames = sorted({frame for item in related for frame in item.frames})
+            frames = ", ".join(map(str, all_frames[:5]))
+            if len(all_frames) > 5:
+                frames += f" +{len(all_frames) - 5} more"
+            if len(related) > 1:
+                status += f" ({len(related)} findings)"
             box.label(text=f"{status} · Frames {frames}" if frames else status)
             for line in wrap(finding.message, width=29):
                 box.label(text=line)
-        if len(findings) > _FINDINGS_LIMIT:
+        if len(groups) > _FINDINGS_LIMIT:
             layout.label(text="Export JSON for all findings.")
 
 
@@ -679,6 +732,7 @@ _CLASSES = (SCENECHECK_OT_audit, SCENECHECK_OT_hosted_run, SCENECHECK_OT_authori
             SCENECHECK_OT_approve_generation, SCENECHECK_OT_authorize_asset_download,
             SCENECHECK_OT_end_run, SCENECHECK_OT_copy_connection,
             SCENECHECK_OT_local_preview, SCENECHECK_OT_cancel, SCENECHECK_OT_review_asset_rights,
+            SCENECHECK_OT_register_asset,
             SCENECHECK_OT_save_copy, SCENECHECK_OT_share_preview,
             SCENECHECK_OT_export_report, SCENECHECK_PT_audit)
 

@@ -134,6 +134,7 @@ async def check_companion(port, token):
             "get_progress", "cancel_operation", "submit_directions", "compare_reference",
             "search_assets", "estimate_generation", "submit_generation", "poll_generation",
             "cancel_generation", "download_generation", "generation_recovery_candidates", "recover_generation",
+            "stage_asset", "registered_assets",
         }
         assert "explore_scene" in {prompt.name for prompt in (await session.list_prompts()).prompts}
         response = await session.call_tool("get_status", {})

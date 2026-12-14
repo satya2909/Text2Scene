@@ -12,6 +12,7 @@ import socket
 from socketserver import StreamRequestHandler, TCPServer, ThreadingMixIn
 import threading
 import tempfile
+import re
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
@@ -111,6 +112,8 @@ class BridgeHandle:
         self._asset_download_job = None
         self._asset_download_root = None
         self._generation_offer = None
+        self._asset_offer = None
+        self._registered_assets = {}
 
     def allow_next_audit(self):
         """Grant one hosted analysis run for the current scene."""
@@ -163,6 +166,78 @@ class BridgeHandle:
         root.mkdir(parents=True, exist_ok=True)
         self._asset_download_root = root
 
+    def current_asset_offer(self, scene_uid):
+        return self._asset_offer if self.current_grant(scene_uid) is not None else None
+
+    def approve_asset_registration(self):
+        """Called from the visible Blender dialog after the creator reviews the offer."""
+        import bpy
+        from .asset_import import AssetLimits, validate_asset_file
+        from .providers.meshy import AssetFile
+        from .asset_contracts import AssetSpec
+        from . import consent
+        import hashlib
+        import shutil
+        from .asset_transfer import checked_run_directory
+        grant = self.current_grant(bpy.context.scene.session_uid)
+        offer = self.current_asset_offer(bpy.context.scene.session_uid)
+        if grant is None or grant.mode != "hosted" or offer is None:
+            raise ValueError("No asset registration is staged for this run")
+        if offer["asset_id"] in self._registered_assets:
+            raise ValueError("Asset ID already registered")
+        source = Path(offer["path"])
+        if not source.is_file() or source.is_symlink() or source.suffix.lower() not in {".glb", ".gltf"}:
+            raise ValueError("Choose an existing GLB or glTF file")
+        root = Path(tempfile.gettempdir()) / "scenecheck-assets" / grant.run_id
+        root.mkdir(parents=True, exist_ok=True)
+        checked_run_directory(root, root)
+        # Validate source and its local dependencies before copying into the run.
+        source_limits = AssetLimits(source.parent.resolve())
+        checked = validate_asset_file(source, source_limits)
+        if not checked.valid:
+            raise ValueError(checked.reason)
+        folder = checked_run_directory(root, root / "registered" / offer["asset_id"])
+        if folder.exists():
+            raise ValueError("Asset ID already staged")
+        folder.mkdir(parents=True)
+        try:
+            remaining = 64 * 1024 * 1024
+            def copy_checked(original, target, expected):
+                nonlocal remaining
+                digest = hashlib.sha256()
+                with original.open("rb") as reader, target.open("xb") as writer:
+                    while chunk := reader.read(min(1024 * 1024, remaining + 1)):
+                        remaining -= len(chunk)
+                        if remaining < 0:
+                            raise ValueError("Asset exceeded registration byte limit")
+                        digest.update(chunk)
+                        writer.write(chunk)
+                if digest.hexdigest() != expected:
+                    raise ValueError("Asset changed during registration")
+            destination = folder / ("asset" + source.suffix.lower())
+            copy_checked(source, destination, checked.sha256)
+            for relative, expected in checked.dependencies:
+                original = source.parent / relative
+                target = folder / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                copy_checked(original, target, expected)
+            staged = validate_asset_file(destination, AssetLimits(folder))
+            if not staged.valid or staged.sha256 != checked.sha256:
+                raise ValueError("Staged asset failed validation")
+            spec = AssetSpec(**offer["spec"])
+            review = consent.approve_asset_rights(grant.run_id, checked.sha256,
+                                                  spec.intended_use or "", offer["usage_terms"],
+                                                  offer["attribution"])
+            asset = AssetFile(destination, checked.sha256, offer["provider"],
+                              offer["asset_id"], "", offer["usage_terms"], 0, None,
+                              "credits", source.suffix.lower()[1:], offer["source_id"], offer["source_url"])
+            self._registered_assets[offer["asset_id"]] = (asset, spec, AssetLimits(folder), review)
+            self._asset_offer = None
+            return {"asset_id": offer["asset_id"], "sha256": checked.sha256, "run_id": grant.run_id}
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+
     def share_preview(self, run_id, index):
         """Only called after the user reviews the listed images in Blender."""
         import bpy
@@ -196,6 +271,8 @@ class BridgeHandle:
             self._asset_download_job = None
             self._asset_download_root = None
             self._generation_offer = None
+            self._asset_offer = None
+            self._registered_assets = {}
 
     def submit(self, request):
         if not isinstance(request, dict):
@@ -210,7 +287,8 @@ class BridgeHandle:
         if operation not in ("get_status", "audit_scene", "get_report", "get_media",
                               "preview_variations", "get_progress", "cancel_operation",
                               "consume_asset_search", "stage_generation", "consume_generation",
-                              "consume_asset_download", "bind_generation_job", "reconcile_generation"):
+                              "consume_asset_download", "bind_generation_job", "reconcile_generation",
+                              "stage_asset", "registered_assets"):
             return _error("unknown_operation")
         args = request.get("arguments")
         if not isinstance(args, dict):
@@ -272,6 +350,36 @@ class BridgeHandle:
         grant = self.current_grant(bpy.context.scene.session_uid)
         if grant is None:
             return _error("consent_required")
+        if operation == "stage_asset":
+            if grant.mode != "hosted" or set(args) != {"run_id", "asset_id", "path", "provider", "source_id",
+                                                     "source_url", "usage_terms", "attribution", "spec"}:
+                return _error("invalid_arguments")
+            if args["run_id"] != grant.run_id:
+                return _error("consent_required")
+            asset_id, path = args["asset_id"], args["path"]
+            if (type(asset_id) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", asset_id)
+                    or asset_id in self._registered_assets or type(path) is not str or len(path) > 1024
+                    or not Path(path).is_absolute() or Path(path).suffix.lower() not in {".glb", ".gltf"}
+                    or any(type(args[key]) is not str or len(args[key]) > 2000 for key in
+                           ("provider", "source_id", "source_url", "usage_terms", "attribution"))
+                    or not all(args[key].strip() for key in ("provider", "source_id", "usage_terms"))):
+                return _error("invalid_arguments")
+            from .asset_contracts import AssetSpec
+            try:
+                spec = AssetSpec(**args["spec"])
+                if not spec.intended_use or not spec.intended_use.strip():
+                    raise ValueError("Intended use required")
+            except (TypeError, ValueError, AttributeError):
+                return _error("invalid_arguments")
+            self._asset_offer = dict(args)
+            return _result({"run_id": grant.run_id, "asset_id": asset_id,
+                            "approval": "Review and approve this local file and its terms in Blender"})
+        if operation == "registered_assets":
+            if set(args) != {"run_id"} or args["run_id"] != grant.run_id or grant.mode != "hosted":
+                return _error("consent_required")
+            return _result([{"asset_id": key, "sha256": item[0].sha256, "path": str(item[0].path),
+                             "provider": item[0].provider, "source_id": item[0].source_id or item[0].job_id}
+                            for key, item in self._registered_assets.items()])
         if operation == "consume_asset_search":
             if (set(args) != {"subject"} or not isinstance(args["subject"], str)
                     or args["subject"].strip().lower() != self._asset_search_subject):
@@ -343,12 +451,23 @@ class BridgeHandle:
             if operation == "preview_variations":
                 if audit_job.current() and audit_job.current().status == "running":
                     return _error("audit_running")
-                if (set(args) != {"run_id", "plans", "frames"} or type(args["plans"]) is not list
+                if (set(args) not in ({"run_id", "plans", "frames", "asset_ids"},
+                                      {"run_id", "plans", "frames"}) or type(args["plans"]) is not list
                         or not 1 <= len(args["plans"]) <= 2 or type(args["frames"]) is not list):
                     return _error("invalid_arguments")
                 try:
                     plans = [parse_edit_plan(plan) for plan in args["plans"]]
-                    run = preview.preview_variations(plans, args["frames"], preview.PreviewBudget())
+                    ids = args.get("asset_ids", [])
+                    if (type(ids) is not list or len(ids) > 4
+                            or any(type(asset_id) is not str or asset_id not in self._registered_assets
+                                   for asset_id in ids) or len(ids) != len(set(ids))):
+                        return _error("invalid_or_unavailable_preview")
+                    used = {action.target for plan in plans for action in plan.actions
+                            if action.type == "asset_placement"}
+                    if used != set(ids):
+                        return _error("invalid_or_unavailable_preview")
+                    assets = {asset_id: self._registered_assets[asset_id] for asset_id in ids}
+                    run = preview.preview_variations(plans, args["frames"], preview.PreviewBudget(), assets)
                 except ValueError:
                     return _error("invalid_or_unavailable_preview")
                 return _result(preview.progress(run))

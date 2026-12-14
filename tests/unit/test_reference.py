@@ -1,10 +1,17 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
 from scenecheck.reference import sample_reference, reference_duration
+from scenecheck.reference import _run
+
+
+def test_reference_output_is_capped_while_child_runs():
+    with pytest.raises(ValueError, match="byte limit"):
+        _run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'x' * 131072)"], 5, 1024)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg unavailable")

@@ -6,6 +6,7 @@ from math import isfinite
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 
 
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -37,14 +38,37 @@ def _check(path):
     return path
 
 
-def _run(command, timeout):
+def _run(command, timeout, max_output=MAX_FRAME_BYTES):
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    output, errors = bytearray(), bytearray()
+    overflow = threading.Event()
+
+    def drain(stream, target, cap):
+        while chunk := stream.read(65536):
+            if len(target) + len(chunk) > cap:
+                overflow.set()
+                process.kill()
+                return
+            target.extend(chunk)
+
+    workers = [threading.Thread(target=drain, args=(process.stdout, output, max_output)),
+               threading.Thread(target=drain, args=(process.stderr, errors, 4096))]
+    for worker in workers:
+        worker.start()
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
+        process.wait(timeout=timeout)
     except subprocess.TimeoutExpired as error:
+        process.kill()
+        process.wait()
         raise RuntimeError("FFmpeg reference sampling timed out") from error
-    if result.returncode:
-        raise ValueError("FFmpeg could not decode the reference: " + result.stderr.decode(errors="replace")[-300:])
-    return result.stdout
+    finally:
+        for worker in workers:
+            worker.join(timeout=2)
+    if overflow.is_set():
+        raise ValueError("FFmpeg reference output exceeded its byte limit")
+    if process.returncode:
+        raise ValueError("FFmpeg could not decode the reference: " + errors.decode(errors="replace")[-300:])
+    return bytes(output)
 
 
 def reference_duration(path: Path) -> float:
@@ -54,7 +78,7 @@ def reference_duration(path: Path) -> float:
     if path.suffix.lower() in _IMAGES:
         return 0.0
     raw = _run([ffprobe, "-v", "error", "-show_entries", "format=duration",
-                "-of", "json", str(path)], 15)
+                "-of", "json", str(path)], 15, 64 * 1024)
     try:
         duration = float(json.loads(raw)["format"]["duration"])
     except (KeyError, TypeError, ValueError) as error:
@@ -66,7 +90,7 @@ def reference_duration(path: Path) -> float:
 
 def _video_times(path: Path, count: int, duration: float, ffprobe: str) -> list[float]:
     raw = _run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                "frame=best_effort_timestamp_time", "-of", "csv=p=0", str(path)], 20)
+                "frame=best_effort_timestamp_time", "-of", "csv=p=0", str(path)], 20, 2 * 1024 * 1024)
     if len(raw) > 2 * 1024 * 1024:
         raise ValueError("Reference contains too many frame timestamps")
     try:

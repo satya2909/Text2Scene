@@ -283,7 +283,8 @@ def import_asset(scene, asset: AssetFile, spec: AssetSpec, limits: AssetLimits |
         for key, value in {"provider": asset.provider, "asset_id": asset.job_id, "prompt": asset.prompt,
                            "usage_terms": asset.usage_terms, "sha256": asset.sha256, "source_file": asset.path.name,
                            "estimated_cost": asset.estimated_cost, "unit": asset.unit,
-                           "spec_subject": spec.subject}.items():
+                           "spec_subject": spec.subject, "source_id": asset.source_id or asset.job_id,
+                           "source_url": asset.source_url}.items():
             collection[key] = value
         if asset.actual_cost is not None:
             collection["actual_cost"] = asset.actual_cost
