@@ -75,7 +75,8 @@ def _build(label, root):
         frames = root / "frames"
         frames.mkdir()
         scene.render.filepath = str(frames / "shot_")
-        (frames / "shot_0001.png").write_bytes(PNG)
+        for frame in range(1, 107):
+            (frames / f"shot_{frame:04d}.png").write_bytes(PNG)
         (frames / "shot_0107.png").touch()
         subject.location.x = 2
         subject.keyframe_insert(data_path="location", frame=1)
@@ -209,6 +210,10 @@ def check_corpus(output=None):
             output_root = case_root if label.recipe == "empty_png_at_107" else None
             report = run_audit(scene, [subject], len(frames), output_root,
                                source_file=str(source), sample_frames=frames)
+            if label.recipe == "empty_png_at_107":
+                artifact_errors = [(finding.id, finding.frames) for finding in report.findings
+                                   if finding.id.startswith("artifact.") and finding.severity == "error"]
+                assert artifact_errors == [("artifact.empty_frame", [107])], artifact_errors
             after = _sha(source)
             render_settings = {"fps": scene.render.fps / scene.render.fps_base,
                                "resolution": [scene.render.resolution_x, scene.render.resolution_y]}
