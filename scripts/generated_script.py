@@ -1,4 +1,5 @@
 import bpy
+from pathlib import Path
 bpy.ops.wm.read_homefile(use_empty=True)
 bpy.ops.mesh.primitive_cylinder_add(location=[0.11778419997221379, -0.7000874129151526, 10])
 obj = bpy.context.active_object
@@ -19,4 +20,6 @@ track_to = cam.constraints.new(type='TRACK_TO')
 track_to.target = target
 track_to.track_axis = 'TRACK_NEGATIVE_Z'
 track_to.up_axis = 'UP_Y'
-bpy.ops.wm.save_as_mainfile(filepath=r"C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\outputs\scenes\generated_scene.blend")
+scene_path = Path("outputs/scenes/generated_scene.blend").resolve()
+scene_path.parent.mkdir(parents=True, exist_ok=True)
+bpy.ops.wm.save_as_mainfile(filepath=str(scene_path))

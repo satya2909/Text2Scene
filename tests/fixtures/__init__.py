@@ -1,0 +1,1 @@
+"""Labeled synthetic fixtures."""

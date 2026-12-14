@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scenecheck"
+version = "0.1.0"
+description = "SceneCheck MCP companion for Blender scene audits and previews"
+requires-python = ">=3.11"
+dependencies = ["mcp==1.9.1", "anyio>=4,<5"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+scenecheck-mcp = "scenecheck.mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["scenecheck", "scenecheck.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+scenecheck = ["blender_manifest.toml"]

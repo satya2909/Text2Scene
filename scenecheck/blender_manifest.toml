@@ -1,0 +1,12 @@
+schema_version = "1.0.0"
+
+id = "scenecheck"
+version = "0.1.0"
+name = "SceneCheck"
+tagline = "Audit Blender scenes and render artifacts"
+maintainer = "SceneCheck contributors"
+type = "add-on"
+
+blender_version_min = "5.3.0"
+license = ["SPDX:GPL-3.0-or-later"]
+paths_exclude = ["__pycache__/", "*.pyc", "mcp_server.py", "*.blend", "*.blend1", "*.png", "*.mp4", "*.log", "*.key", ".env", "cache/", "renders/", "logs/", "busyfox/"]
