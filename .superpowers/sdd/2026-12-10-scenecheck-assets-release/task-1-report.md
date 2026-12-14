@@ -23,7 +23,7 @@ Official sources checked 2026-12-12:
 | `python -m pytest tests/unit tests/integration -q` after updating expectation, before final scale change | 100 passed in 53.19s. |
 | `python -m pytest tests/unit tests/integration -q` after final scale change | 101 passed in 52.90s. |
 | `python -m pytest tests/blender -q` | No tests collected; Blender scripts are run directly below. |
-| `$blender='C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'; $tests=@('test_inventory.py','test_audit.py','test_visibility.py','test_edit_actions.py','test_preview_copy.py','test_panel.py','test_save_verification.py'); foreach($test in $tests){ Write-Output "RUN $test"; & $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python "tests/blender/$test"; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }}` | Exit 0; all seven Blender 5.3.1 scripts passed, including source preservation and save verification. |
+| `$blender='blender'; $tests=@('test_inventory.py','test_audit.py','test_visibility.py','test_edit_actions.py','test_preview_copy.py','test_panel.py','test_save_verification.py'); foreach($test in $tests){ Write-Output "RUN $test"; & $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python "tests/blender/$test"; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }}` | Exit 0; all seven Blender 5.3.1 scripts passed, including source preservation and save verification. |
 | `python -c "from scenecheck.asset_contracts import AssetSpec; from scenecheck.providers.polyhaven import search_assets; x=search_assets(AssetSpec('mossy rock','realistic',(1,1,1),None),2); print([(a.asset_id,a.eligibility,a.format,a.source_url) for a in x])"` | First restricted attempt failed at DNS resolution (`getaddrinfo failed`), before any response. Authorized read-only retry outside restricted networking returned `rock_face_02` and `rock_moss_set_01`, both `eligible`, format `unverified`, each with a Poly Haven source URL. No asset download. |
 
 The host pytest process also printed an existing `pyreadline3` shutdown exception after its passing summary; it did not alter the test result.
@@ -48,7 +48,7 @@ Addressed all three findings in `task-1-review.md`:
 | --- | --- |
 | `python -m pytest tests/unit/test_asset_eligibility.py tests/integration/test_polyhaven_adapter.py -v` | 9 passed in 1.16s. |
 | `python -m pytest tests/integration/test_bridge.py tests/integration/test_hosted_gate.py -q` | 4 passed in 50.69s. |
-| `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --background --factory-startup --disable-autoexec --python-exit-code 1 --python tests/blender/test_panel.py` | Exit 0; `SceneCheck panel and operators passed (saved and unsaved scenes)` on Blender 5.3.1. |
+| `& 'blender' --background --factory-startup --disable-autoexec --python-exit-code 1 --python tests/blender/test_panel.py` | Exit 0; `SceneCheck panel and operators passed (saved and unsaved scenes)` on Blender 5.3.1. |
 | `python -m pytest tests/unit tests/integration -q` | 103 passed in 53.74s. |
 
 Self-review: the provider request is now downstream of a Blender-side one-use grant. The panel test invokes its draw method with a recording layout and asserts the credit is actually rendered with the search control. Bridge integration tests assert a subject mismatch cannot consume the grant and a matching request consumes it once. The MCP denial test proves provider search is not invoked after a consent failure. Source `.blend` files and legacy edits were not changed.

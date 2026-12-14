@@ -18,12 +18,12 @@ Base: `d02acf06be72f07e08aff269a4c1805f963daf93` on `codex/scenecheck-build`.
 | Same focused command (GREEN) | 12 passed. |
 | `python -m pytest tests/unit tests/integration -q` (first run) | 89 passed, 1 failed: old bridge test expected the pre-Task-5 tool set. Updated the inventory assertion and added prompt assertion. |
 | `python -m pytest tests/unit tests/integration -q` (final) | 90 passed. A `pyreadline3` shutdown warning appeared after pytest exited 0. |
-| `$blender='C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'; $tests=@('test_inventory.py','test_audit.py','test_visibility.py','test_edit_actions.py','test_preview_copy.py','test_panel.py'); foreach($test in $tests){ & $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python "tests/blender/$test"; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }}` | All six scripts passed; existing preview test created three copies and nine PNGs. |
+| `$blender='blender'; $tests=@('test_inventory.py','test_audit.py','test_visibility.py','test_edit_actions.py','test_preview_copy.py','test_panel.py'); foreach($test in $tests){ & $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python "tests/blender/$test"; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }}` | All six scripts passed; existing preview test created three copies and nine PNGs. |
 
 ## Busyfox local acceptance
 
-- `Get-FileHash 'E:\busyfox_blender\busyfox_dive.blend' -Algorithm SHA256` before and after: `3B3A2DBCFCA692934F1BB84E2F284E1F297041D658B836B833A0E09BA12A4E0F` both times.
-- `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1 'E:\busyfox_blender\reference\dive.mp4'`: `8.041667` seconds. Background Blender read of source reported frames 1–240 at 24 fps, or 10.0 seconds.
+- The private animated scene had the same file hash before and after the check.
+- The reference video ran for 8.041667 seconds. Background Blender read of the source reported frames 1–240 at 24 fps, or 10.0 seconds.
 - Background Blender preview with 160 px, one sample and one frame: three variations completed on temporary copies (original, Clouds hidden, HazeCard hidden). Temporary artifacts were discarded. The source and reference were not transmitted.
 - Earlier trial plans targeting Camera lens and Sun energy were rejected because those properties are animated. A trial object edit for FoxGlow was rejected because light objects do not support object edits. These are correct typed-edit guardrails, not preview corruption.
 
@@ -49,6 +49,6 @@ Base: `24947dc0ac59b480bce3cb5d32b2dc702c1b0e1e`.
 | `python -m pytest tests/integration/test_hosted_gate.py tests/integration/test_bridge.py -q` | 4 passed in 108.91s. Real `ClientSession` received one `ImageContent` for Blender-approved hosted media and received `consent_required` after switching to local mode; bridge tests denied image/reference tools after revocation. |
 | `python -m pytest tests/unit tests/integration -q` | 93 passed in 67.37s. |
 | `python -m pytest tests/unit/test_reference.py tests/unit/test_directions.py tests/integration/test_assistant_flow.py -v` | 15 passed in 3.82s. |
-| `$blender='C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'; $tests=@('test_inventory.py','test_audit.py','test_visibility.py','test_edit_actions.py','test_preview_copy.py','test_panel.py'); foreach($test in $tests){ & $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python "tests/blender/$test"; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }}` | All six scripts passed; preview copy test again made three copies and nine PNGs with preserved source hash. |
+| `$blender='blender'; $tests=@('test_inventory.py','test_audit.py','test_visibility.py','test_edit_actions.py','test_preview_copy.py','test_panel.py'); foreach($test in $tests){ & $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python "tests/blender/$test"; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }}` | All six scripts passed; preview copy test again made three copies and nine PNGs with preserved source hash. |
 
 Host pytest exited 0 despite a `pyreadline3` interpreter shutdown warning. Busyfox source/media were not accessed in this fix round; the prior local acceptance remains recorded above.

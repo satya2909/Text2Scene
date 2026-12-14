@@ -8,7 +8,7 @@ Working name: SceneCheck
 
 Turn Text2Scene into a Blender extension that helps a creator and a coding assistant inspect an existing scene, identify what prevents it from meeting a brief or reference, propose a more coherent artistic direction when no reference exists, preview possible improvements, and verify any approved repair. The first audience is people directing Blender through a coding assistant. The Blender extension and its local MCP companion are both part of the first release.
 
-The motivating case is `E:\busyfox_blender\busyfox_dive.blend`: an animated 240-frame scene with 527 meshes. Its intended result was a close recreation of `reference\dive.mp4`. The current output differs substantially in composition, environment, action and style. Early shots are obscured by clouds and effects; the saved PNG sequence ends with an empty frame 107, although a separate complete MP4 exists. The product must distinguish scene problems, artistic mismatches, and render-artifact problems.
+The motivating case is a private animated scene with 240 frames and 527 meshes. Its intended result was a close recreation of a reference video. The current output differs substantially in composition, environment, action and style. Early shots are obscured by clouds and effects; the saved PNG sequence ends with an empty frame 107, although a separate complete MP4 exists. The product must distinguish scene problems, artistic mismatches, and render-artifact problems.
 
 ## Users and jobs
 

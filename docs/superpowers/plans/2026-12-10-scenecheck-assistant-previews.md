@@ -76,7 +76,7 @@
 **Interfaces:** Produce `parse_edit_plan(raw: dict) -> EditPlan` and `apply_edit_plan(scene: bpy.types.Scene, plan: EditPlan) -> EditResult`. Action types: camera transform/target/lens; light transform/energy/color; object transform/render visibility; material base color/roughness/emission; selected-object keyframe time shift; asset placement (asset task in next plan). Include target object identifiers and old/new values in results.
 
 - [ ] **Step 1: Write failing tests.** Assert unknown property, missing target, non-finite number, out-of-range material value, arbitrary path and executable string are rejected. In Blender, apply camera and light edits to a disposable scene, assert exact property changes and rejection of mesh-topology edits.
-- [ ] **Step 2: Run `python -m pytest tests/unit/test_edit_plan.py -v` and `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --background --factory-startup --disable-autoexec --python tests/blender/test_edit_actions.py`.** Expected: missing-interface failures.
+- [ ] **Step 2: Run `python -m pytest tests/unit/test_edit_plan.py -v` and `& 'blender' --background --factory-startup --disable-autoexec --python tests/blender/test_edit_actions.py`.** Expected: missing-interface failures.
 - [ ] **Step 3: Implement validated action dispatch.** Edit only the explicit properties above; reject unsupported Blender data types and unresolved object names.
 - [ ] **Step 4: Rerun both tests.** Expected: pass; no Python source is generated from plan values.
 - [ ] **Step 5: Commit Task 3 files.** Suggested message: `feat: apply bounded Blender repair actions`.

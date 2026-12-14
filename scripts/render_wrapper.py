@@ -1,5 +1,6 @@
 
 import bpy
+from pathlib import Path
 
 # Reset scene
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -15,8 +16,9 @@ bpy.context.scene.render.resolution_x = 1024
 bpy.context.scene.render.resolution_y = 1024
 
 # Output path
-output_path = r"C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\outputs\renders\render.png"
-bpy.context.scene.render.filepath = output_path
+output_path = Path("outputs/renders/render.png").resolve()
+output_path.parent.mkdir(parents=True, exist_ok=True)
+bpy.context.scene.render.filepath = str(output_path)
 
 # Set format
 bpy.context.scene.render.image_settings.file_format = 'PNG'
@@ -25,6 +27,8 @@ bpy.context.scene.render.image_settings.file_format = 'PNG'
 bpy.ops.render.render(write_still=True)
 
 # Save .blend (optional)
-bpy.ops.wm.save_as_mainfile(filepath=r"C:\Users\mssm2\OneDrive\Desktop\text_to_3d_agent\outputs\scenes\generated_scene.blend")
+scene_path = Path("outputs/scenes/generated_scene.blend").resolve()
+scene_path.parent.mkdir(parents=True, exist_ok=True)
+bpy.ops.wm.save_as_mainfile(filepath=str(scene_path))
 
 print("RENDER_PATH:", output_path)

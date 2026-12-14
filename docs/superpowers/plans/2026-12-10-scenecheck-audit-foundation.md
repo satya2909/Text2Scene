@@ -66,7 +66,7 @@
 **Interfaces:** Produce `select_frames(start: int, end: int, keyframes: list[int], limit: int) -> list[int]` and `capture_inventory(scene: bpy.types.Scene) -> dict`. The inventory contains file path, scene name, frame range, fps, camera, render settings, collections, objects, animations, missing file dependencies and source revision identifier. It does not call save or mutate `scene.frame_current` permanently.
 
 - [ ] **Step 1: Write failing tests.** For `1..240` with keyframes `[1, 107, 240]` and limit `12`, assert endpoints and 107 are present, all results are sorted and unique, and length is at most 12. In Blender, make a synthetic animated cube and assert object/camera metadata and the original frame remain unchanged; repeat with no camera and expect `camera: null` in the inventory for Task 4 to report.
-- [ ] **Step 2: Run `python -m pytest tests/unit/test_frame_selection.py -v` and the headless Blender test.** Blender command: `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --background --factory-startup --disable-autoexec --python tests/blender/test_inventory.py`. Expected: failures for missing interfaces.
+- [ ] **Step 2: Run `python -m pytest tests/unit/test_frame_selection.py -v` and the headless Blender test.** Blender command: `& 'blender' --background --factory-startup --disable-autoexec --python tests/blender/test_inventory.py`. Expected: failures for missing interfaces.
 - [ ] **Step 3: Implement frame selection and Blender inventory.** Use Blender data paths to collect keyframes where available; handle layered actions in Blender 5.3. Guard absent camera and external paths.
 - [ ] **Step 4: Rerun both tests.** Expected: pass, no source-scene save, at most 12 sampled frames.
 - [ ] **Step 5: Commit Task 2 files.** Suggested message: `feat: inspect Blender scenes and sample timelines`.
@@ -78,7 +78,7 @@
 **Interfaces:** Produce `measure_subject(scene: bpy.types.Scene, subject_names: list[str], frame: int) -> dict`. Return camera-normalized bounds, camera-frame inclusion, estimated projected area and named excluded effect objects. Restore frame after measuring. Use `bpy_extras.object_utils.world_to_camera_view` and evaluated object bounds; do not claim occlusion from projection alone.
 
 - [ ] **Step 1: Write failing Blender tests.** A centered cube is in-frame; a cube moved outside the camera is out-of-frame. Add a large child object named as an effect and assert it does not enlarge bounds when omitted from `subject_names`. A missing subject returns an explicit unknown result.
-- [ ] **Step 2: Run `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --background --factory-startup --disable-autoexec --python tests/blender/test_visibility.py`.** Expected: missing-interface failure.
+- [ ] **Step 2: Run `& 'blender' --background --factory-startup --disable-autoexec --python tests/blender/test_visibility.py`.** Expected: missing-interface failure.
 - [ ] **Step 3: Implement `measure_subject` in `scenecheck/visibility.py`.** Accept explicit subjects; leave automatic subject choice to the later assistant workflow.
 - [ ] **Step 4: Rerun the Blender test.** Expected: all assertions pass and frame state is restored.
 - [ ] **Step 5: Commit Task 3 files.** Suggested message: `feat: measure animated subject framing`.

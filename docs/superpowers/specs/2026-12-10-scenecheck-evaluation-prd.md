@@ -13,7 +13,7 @@ This document supplements the [product PRD](2026-12-10-scenecheck-product-prd.md
 
 Create a versioned set of scenes and briefs, with source files stored or linked only when rights permit. Include:
 
-1. Busyfox as a motivating animated case: `E:\busyfox_blender\busyfox_dive.blend`, its reference video, available renders, and a written statement that the desired result is close recreation. Keep these files local; do not publish or bundle them without the user's explicit decision. If the E: drive is unavailable in a future build environment, use a labeled synthetic fixture for automated gates and run a separate Busyfox acceptance check on the user's machine.
+1. A private animated case, its reference video, available renders, and a written statement that the desired result is close recreation. Keep these files local; do not publish or bundle them without the user's explicit decision. If the private case is unavailable, use a labeled synthetic fixture for automated gates and run a separate acceptance check on the owner's machine.
 2. At least three simple scenes with deliberately seeded errors in placement, color, lighting and camera framing.
 3. At least three animated scenes with seeded timing, subject visibility, occlusion or frame-output errors.
 4. At least two scenes from outside Text2Scene with different naming and collection conventions.

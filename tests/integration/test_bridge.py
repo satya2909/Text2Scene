@@ -60,9 +60,8 @@ def wait_file(path, process):
 
 
 def blender_binary():
-    binary = (os.environ.get("BLENDER_BIN") or shutil.which("blender")
-              or r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
-    if not Path(binary).is_file():
+    binary = os.environ.get("BLENDER_BIN") or shutil.which("blender")
+    if not binary or not Path(binary).is_file():
         pytest.skip("Set BLENDER_BIN to run the Blender integration")
     return binary
 

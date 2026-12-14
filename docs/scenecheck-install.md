@@ -1,42 +1,30 @@
-# SceneCheck 0.1.0 installation
+# Install SceneCheck 0.1.0 beta
 
-## Compatibility
+SceneCheck has been tested on Windows with Blender 5.3.1. Assistant use also needs Python 3.11 and a coding assistant that supports MCP. Other combinations have not yet been verified.
 
-| Component | Tested | Status |
-| --- | --- | --- |
-| Blender extension | Windows, Blender 5.3.1 | Initial target; see release test report |
-| MCP companion | Windows, Python 3.11 | Initial target; requires `mcp==1.9.1` and `anyio` |
-| Codex CLI | Local executable available | See actual interoperability evidence in Task 5 report |
-| Claude Code | Local executable available | See actual interoperability evidence in Task 5 report |
-| Other Blender, Python, OS versions | — | Unverified |
+## Blender extension
 
-1. Build locally: `blender --command extension build --source-dir scenecheck --output-dir dist` and `python -m pip wheel . --wheel-dir dist --no-build-isolation --no-deps` (the latter is an offline build; install the wheel with dependencies on a networked machine).
-2. In Blender, use **Edit → Preferences → Get Extensions → Install from Disk** and select `dist/scenecheck-0.1.0.zip`. Enable SceneCheck.
-3. Install the companion in your host Python environment: `python -m pip install dist/scenecheck-0.1.0-py3-none-any.whl`. Run `scenecheck-mcp` from that environment.
-4. Open the **SceneCheck** sidebar in a 3D View. **Run Local Audit** and local previews require no key. For assistant use, select **Allow Hosted Analysis** for this run, then **Copy MCP Connection Setup**. Paste the copied JSON into the assistant's MCP configuration. It contains a fresh loopback port and secret token, so do not share it.
+1. Get `scenecheck-0.1.0.zip` from the beta package supplied by the maintainer.
+2. In Blender, open **Edit → Preferences → Get Extensions**. From the top-right menu, choose **Install from Disk**, select the ZIP, and enable SceneCheck.
+3. Open a 3D View, press **N**, and choose the **SceneCheck** tab. Click **Run Local Audit**. Local audits and **Preview Camera Lenses Locally** need no API key.
 
-Sample shape (replace both placeholders using Blender's copied setup):
+## Coding assistant connection
 
-```json
-{
-  "mcpServers": {
-    "scenecheck": {
-      "command": "scenecheck-mcp",
-      "env": {
-        "SCENECHECK_PORT": "<port from Blender>",
-        "SCENECHECK_TOKEN": "<token from Blender>"
-      }
-    }
-  }
-}
-```
+1. Get `scenecheck-0.1.0-py3-none-any.whl` from the same beta package. Install it with Python 3.11 or newer:
 
-Run `explore_scene` in the connected assistant. Its artistic directions come from the assistant; SceneCheck's local findings and previews are deterministic. Preview saves require exact plan, destination, and rights approval in Blender. Verification runs in the background with phase progress and cancellation. A cancelled save leaves no published copy.
+   ```powershell
+   python -m pip install "path-to-downloaded-wheel\scenecheck-0.1.0-py3-none-any.whl"
+   ```
 
-Poly Haven search transmits a query only after run approval and displays its API credit; retrieved assets are CC0. Meshy generation is optional, requires your credentials in the companion environment and a separate, exact credit approval in Blender. Estimated credits can vary by model/configuration; no paid request is part of installation or tests.
+2. In Blender's SceneCheck sidebar, choose **Allow Hosted Analysis** for the current run, then **Copy MCP Connection Setup**. Add the copied entry to your assistant's MCP server configuration. The `scenecheck-mcp` command must be available in the Python environment where you installed the wheel. Your assistant's configuration format may differ from the copied JSON.
+3. Ask the assistant to use SceneCheck's `explore_scene` prompt. The assistant supplies artistic directions; SceneCheck performs the audit and creates temporary previews. Review any proposed save in Blender before choosing a new `.blend` destination.
 
-To place a sourced model, open the selected Poly Haven candidate's source page and download its GLB/glTF locally. For a generated model, approve the Meshy download in Blender, then call `download_generation` and use its returned path and job ID. In either case, call `stage_asset` with a unique asset ID, the local path, source details, full usage terms, dimensions and intended use. Review and approve **Register Asset** in Blender. `registered_assets` returns the run-bound ID and SHA-256. Use that ID as an `asset_placement` target in a typed plan and pass it in `asset_ids` to `preview_variations` or `submit_directions`. The registration dialog verifies and copies the asset into the run before preview. Poly Haven source details are user supplied; confirm them against the provider page before approval. Meshy registration requires the exact previously approved download path and job ID and preserves the adapter's prompt and cost record. The save review shows the exact plan and asset rights decision.
+The copied setup contains a private token for the current Blender session. Keep it on your device and copy a fresh setup after restarting Blender. Choose **End Run** to revoke assistant access. The coding-assistant connection is still being tested; report the assistant name and any connection error you encounter.
 
-If an authored render path contains `{blend_name}`, saving a variation under a new `.blend` name changes the token's output name. The save dialog flags this when present; review downstream render destinations before approving.
+## Optional features
 
-See [privacy](scenecheck-privacy.md) and [release notes](scenecheck-release-notes.md). The old Text2Scene generator remains a legacy demo; SceneCheck entry points do not use it.
+Reference-image and video review requires FFmpeg and ffprobe on your system path. Select the reference in Blender before starting the assistant run. SceneCheck asks separately before sharing preview frames with a hosted assistant.
+
+Poly Haven searches require approval before a query is sent. Meshy generation requires your own API credentials and a separate approval of the estimated credit cost. To include a downloaded or generated model, review its source and usage terms in Blender before registering it for a preview.
+
+See [data and consent](scenecheck-privacy.md) and [beta release notes](scenecheck-release-notes.md).
