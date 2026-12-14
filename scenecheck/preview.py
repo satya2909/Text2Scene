@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 import time
+from types import MappingProxyType
+from threading import Thread
 
 from . import consent
 from .artifact_audit import _inspect_frame
@@ -57,6 +59,20 @@ class PreviewRun:
     verification: dict | None = None
     assets: dict = field(default_factory=dict)
     asset_reviews: tuple = ()
+
+
+@dataclass(frozen=True)
+class SaveSnapshot:
+    root: Path
+    run_id: str
+    scene_uid: int
+    scene_name: str
+    frames: tuple[int, ...]
+    subjects: tuple[str, ...]
+    binary: str
+    variations: tuple
+    source_path: str
+    source_sha256: str | None
 
 
 _run: PreviewRun | None = None
@@ -146,9 +162,28 @@ def _stop(run, status, message):
 
 def discard():
     global _run
-    if _run is not None:
-        _cleanup(_run)
-        _run = None
+    from . import save_job
+    pending = save_job.discard()
+    run = _run
+    _run = None
+    if run is None:
+        return
+    if pending:
+        def cleanup_after_worker():
+            pending.worker.join()
+            _cleanup(run)
+        Thread(target=cleanup_after_worker, name="SceneCheck preview cleanup", daemon=True).start()
+    else:
+        _cleanup(run)
+
+
+def discard_run(run):
+    """Clean one captured run, leaving any newer run alone."""
+    global _run
+    if run is not None:
+        _cleanup(run)
+        if _run is run:
+            _run = None
 
 
 atexit.register(discard)
@@ -421,6 +456,73 @@ def save_approved_copy(run_id: str, grant: consent.SaveGrant, progress=None, can
             raise ValueError("Save approval expired")
         if os.name == "nt":
             os.rename(staged, destination)  # Windows refuses an existing destination.
+        else:
+            os.link(staged, destination)
+    finally:
+        staged.unlink(missing_ok=True)
+    run.verification = verification
+    return {"destination": str(destination), "verification": verification}
+
+
+def prepare_background_save(run_id: str, grant: consent.SaveGrant):
+    """Capture and validate Blender-owned state on the UI thread."""
+    run = current()
+    if run is None or run.run_id != run_id or run.status != "complete" or type(grant) is not consent.SaveGrant:
+        raise ValueError("No completed preview for the active run")
+    destination = Path(grant.destination)
+    item = next((v for v in run.variations[1:] if v["plan_digest"] == grant.plan_digest), None)
+    if item is None or not consent.authorize_save(grant, run_id, item["plan_digest"], str(destination)):
+        raise ValueError("Exact plan and destination approval required")
+    if grant.asset_review_digests != tuple(sorted(r.decision_id for r in run.asset_reviews)):
+        raise ValueError("Save approval must include exact asset rights reviews")
+    require_new_output(destination)
+    if destination.resolve().is_relative_to(run.root) or (run.source_path and destination.resolve() == Path(run.source_path).resolve()):
+        raise ValueError("Choose a new permanent destination")
+    # The worker sees only detached values; current() and bpy remain on the UI thread.
+    original = MappingProxyType({key: run.variations[0][key] for key in ("blend", "blend_sha256")})
+    reviewed = MappingProxyType({key: item[key] for key in ("blend", "blend_sha256", "plan_digest")})
+    snapshot = SaveSnapshot(root=Path(run.root), run_id=run.run_id, scene_uid=run.scene_uid,
+                            scene_name=run.scene_name, frames=tuple(run.frames), subjects=tuple(run.subjects),
+                            binary=run.binary, variations=(original, reviewed),
+                            source_path=run.source_path, source_sha256=run.source_sha256)
+    return snapshot, reviewed, destination
+
+
+def stage_background_save(snapshot, item, destination, progress, cancelled):
+    """Verify and stage filesystem bytes without touching Blender or live run state."""
+    from .verification import verify
+    verification = verify(snapshot, item, progress=progress, cancelled=cancelled)
+    if cancelled():
+        raise ValueError("Saved-copy verification cancelled")
+    if snapshot.source_sha256 and digest_file(snapshot.source_path) != snapshot.source_sha256:
+        raise ValueError("Source file changed during preview verification")
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".scenecheck-", delete=False) as stage:
+        staged = Path(stage.name)
+    try:
+        shutil.copyfile(item["blend"], staged)
+        if digest_file(staged) != item["blend_sha256"]:
+            raise ValueError("Reviewed preview copy has changed")
+        if cancelled():
+            raise ValueError("Saved-copy verification cancelled")
+        return staged, verification
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+def publish_background_save(snapshot, item, destination, grant, staged, verification):
+    """Commit the staged copy after main-thread run and scene checks."""
+    run = current()
+    if run is None or run.run_id != snapshot.run_id or run.scene_uid != snapshot.scene_uid or run.status != "complete":
+        raise ValueError("Reviewed variation expired")
+    if not consent.authorize_save(grant, run.run_id, item["plan_digest"], str(destination)):
+        raise ValueError("Save approval expired")
+    if run.source_sha256 and digest_file(run.source_path) != run.source_sha256:
+        raise ValueError("Source file changed during preview verification")
+    require_new_output(destination)
+    try:
+        if os.name == "nt":
+            os.rename(staged, destination)
         else:
             os.link(staged, destination)
     finally:

@@ -44,7 +44,6 @@ def _current_report(context):
 def _clear_report(_unused=None):
     global _latest
     _latest = None
-    save_job.cancel()
     audit_job.discard()
     preview.discard()
     consent.end_run()
@@ -354,7 +353,7 @@ class SCENECHECK_OT_cancel(bpy.types.Operator):
     bl_label = "Cancel Operation"
 
     def execute(self, context):
-        if (job := save_job.current()) and job.status == "running":
+        if (job := save_job.current()) and job.status in {"running", "ready"}:
             save_job.cancel()
         elif (job := audit_job.current()) and job.status == "running":
             audit_job.cancel(job.run_id)
@@ -440,12 +439,13 @@ class SCENECHECK_OT_save_copy(bpy.types.Operator):
 
 
 def _redraw_save_status():
+    save_job.finish()
     for window in bpy.context.window_manager.windows:
         for area in window.screen.areas:
             if area.type == "VIEW_3D":
                 area.tag_redraw()
     job = save_job.current()
-    return 0.2 if job and job.status == "running" else None
+    return 0.2 if job and job.status in {"running", "ready"} else None
 
 
 class SCENECHECK_OT_share_preview(bpy.types.Operator):
@@ -478,14 +478,23 @@ class SCENECHECK_OT_share_preview(bpy.types.Operator):
 def _draw_jobs(layout):
     global _icon_run
     save = save_job.current()
-    if save and save.status == "running":
+    if save and save.status in {"running", "ready"}:
         layout.label(text=f"Save: {save.phase}")
         layout.operator(SCENECHECK_OT_cancel.bl_idname, text="Cancel Save Verification")
         return
     if save and save.status in {"failed", "cancelled"}:
         layout.label(text=f"Save {save.status}: {save.error}")
     if save and save.status == "complete":
-        layout.label(text="Saved copy checked")
+        layout.label(text="Saved copy checked:")
+        layout.label(text=Path(save.result["destination"]).name)
+        for line in wrap(save.result["destination"], width=45):
+            layout.label(text=line)
+        for key in ("structural_resolved", "structural_new", "structural_unchanged"):
+            values = save.result["verification"].get(key, [])
+            layout.label(text=f"{key.replace('_', ' ').title()}: {len(values)}")
+            for value in values:
+                for line in wrap(value, width=40):
+                    layout.label(text=line)
     job = audit_job.current()
     if job and job.status == "running":
         layout.label(text=f"Audit: {audit_job.progress(job)['phase']}")
