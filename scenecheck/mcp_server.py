@@ -122,6 +122,10 @@ async def download_generation(job_id: str) -> dict:
     destination = (await _call("consume_asset_download", {"job_id": job_id}))["result"]
     directory = checked_run_directory(Path(destination["run_root"]), Path(destination["directory"]))
     asset = await anyio.to_thread.run_sync(_generation_provider.download_generation, job_id, directory)
+    recorded = (await _call("record_generated_download", {"download_nonce": destination["download_nonce"],
+                                                          "asset": {**asdict(asset), "path": str(asset.path)}}))["result"]
+    if recorded["job_id"] != asset.job_id or recorded["sha256"] != asset.sha256:
+        raise ValueError("Generated download registration did not match provider result")
     return {**asdict(asset), "path": str(asset.path)}
 
 
@@ -212,7 +216,8 @@ async def stage_asset(run_id: str, asset_id: str, path: str, provider: str, sour
 
     For Poly Haven, download the GLB/glTF from the candidate's source page locally,
     then supply that path and its source URL. For Meshy, use download_generation's
-    returned path and job ID. Provenance fields are user declarations; Blender
+    returned path and job ID. Meshy job, prompt and cost come from the verified
+    download record; Poly Haven source fields are creator declarations. Blender
     verifies bytes, bounds and rights when the creator approves registration.
     """
     spec = _asset_spec(subject, style, target_dimensions, intended_use)

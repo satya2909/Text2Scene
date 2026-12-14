@@ -13,6 +13,8 @@ from socketserver import StreamRequestHandler, TCPServer, ThreadingMixIn
 import threading
 import tempfile
 import re
+import math
+import hashlib
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
@@ -111,6 +113,8 @@ class BridgeHandle:
         self._asset_search_subject = None
         self._asset_download_job = None
         self._asset_download_root = None
+        self._download_ticket = None
+        self._generated_downloads = {}
         self._generation_offer = None
         self._asset_offer = None
         self._registered_assets = {}
@@ -169,6 +173,9 @@ class BridgeHandle:
     def current_asset_offer(self, scene_uid):
         return self._asset_offer if self.current_grant(scene_uid) is not None else None
 
+    def current_generated_download(self, scene_uid, job_id):
+        return self._generated_downloads.get(job_id) if self.current_grant(scene_uid) is not None else None
+
     def approve_asset_registration(self):
         """Called from the visible Blender dialog after the creator reviews the offer."""
         import bpy
@@ -196,6 +203,12 @@ class BridgeHandle:
         checked = validate_asset_file(source, source_limits)
         if not checked.valid:
             raise ValueError(checked.reason)
+        verified = None
+        if offer["provider"] == "Meshy":
+            verified = self._generated_downloads.get(offer["source_id"])
+            if (verified is None or source.resolve() != verified.path.resolve()
+                    or checked.sha256 != verified.sha256):
+                raise ValueError("Meshy file does not match the approved download")
         folder = checked_run_directory(root, root / "registered" / offer["asset_id"])
         if folder.exists():
             raise ValueError("Asset ID already staged")
@@ -231,6 +244,10 @@ class BridgeHandle:
             asset = AssetFile(destination, checked.sha256, offer["provider"],
                               offer["asset_id"], "", offer["usage_terms"], 0, None,
                               "credits", source.suffix.lower()[1:], offer["source_id"], offer["source_url"])
+            if verified is not None:
+                asset = replace(verified, path=destination, job_id=offer["asset_id"],
+                                usage_terms=offer["usage_terms"], source_id=verified.job_id,
+                                source_url="")
             self._registered_assets[offer["asset_id"]] = (asset, spec, AssetLimits(folder), review)
             self._asset_offer = None
             return {"asset_id": offer["asset_id"], "sha256": checked.sha256, "run_id": grant.run_id}
@@ -270,6 +287,8 @@ class BridgeHandle:
             self._asset_search_subject = None
             self._asset_download_job = None
             self._asset_download_root = None
+            self._download_ticket = None
+            self._generated_downloads = {}
             self._generation_offer = None
             self._asset_offer = None
             self._registered_assets = {}
@@ -288,7 +307,7 @@ class BridgeHandle:
                               "preview_variations", "get_progress", "cancel_operation",
                               "consume_asset_search", "stage_generation", "consume_generation",
                               "consume_asset_download", "bind_generation_job", "reconcile_generation",
-                              "stage_asset", "registered_assets"):
+                              "stage_asset", "registered_assets", "record_generated_download"):
             return _error("unknown_operation")
         args = request.get("arguments")
         if not isinstance(args, dict):
@@ -371,6 +390,11 @@ class BridgeHandle:
                     raise ValueError("Intended use required")
             except (TypeError, ValueError, AttributeError):
                 return _error("invalid_arguments")
+            if args["provider"].strip().lower() == "meshy":
+                verified = self._generated_downloads.get(args["source_id"])
+                if (args["provider"] != "Meshy" or verified is None
+                        or Path(path) != verified.path or args["source_url"]):
+                    return _error("download_record_invalid")
             self._asset_offer = dict(args)
             return _result({"run_id": grant.run_id, "asset_id": asset_id,
                             "approval": "Review and approve this local file and its terms in Blender"})
@@ -424,8 +448,50 @@ class BridgeHandle:
             except ValueError:
                 return _error("download_directory_invalid")
             self._asset_download_root = None
+            ticket = secrets.token_urlsafe(24)
+            self._download_ticket = {"nonce": ticket, "run_id": grant.run_id,
+                                     "job_id": args["job_id"], "directory": directory}
             return _result({"job_id": args["job_id"], "run_id": grant.run_id,
-                            "run_root": str(directory.parent), "directory": str(directory)})
+                            "run_root": str(directory.parent), "directory": str(directory),
+                            "download_nonce": ticket})
+        if operation == "record_generated_download":
+            from .providers.meshy import AssetFile
+            from .asset_transfer import checked_run_directory
+            ticket = self._download_ticket
+            if (set(args) != {"download_nonce", "asset"} or ticket is None
+                    or args["download_nonce"] != ticket["nonce"] or ticket["run_id"] != grant.run_id
+                    or type(args["asset"]) is not dict):
+                return _error("download_record_invalid")
+            try:
+                record = dict(args["asset"])
+                record["path"] = Path(record["path"])
+                asset = AssetFile(**record)
+                expected = ticket["directory"] / (ticket["job_id"] + ".glb")
+                checked_run_directory(ticket["directory"].parent, ticket["directory"])
+                if (asset.provider != "Meshy" or asset.job_id != ticket["job_id"]
+                        or asset.path != expected or asset.path.is_symlink() or not asset.path.is_file()
+                        or asset.source_id or asset.source_url
+                        or asset.format != "glb" or not re.fullmatch(r"[0-9a-f]{64}", asset.sha256)
+                        or type(asset.prompt) is not str or not 0 < len(asset.prompt) <= 800
+                        or type(asset.estimated_cost) not in (int, float)
+                        or not math.isfinite(asset.estimated_cost) or asset.estimated_cost < 0
+                        or (asset.actual_cost is not None and
+                            (type(asset.actual_cost) not in (int, float) or
+                             not math.isfinite(asset.actual_cost) or asset.actual_cost < 0))
+                        or asset.unit != "credits" or asset.path.stat().st_size > 64 * 1024 * 1024):
+                    return _error("download_record_invalid")
+                digest = hashlib.sha256()
+                with asset.path.open("rb") as stream:
+                    while chunk := stream.read(1024 * 1024):
+                        digest.update(chunk)
+                if digest.hexdigest() != asset.sha256:
+                    return _error("download_record_invalid")
+            except (KeyError, TypeError, ValueError, OSError):
+                return _error("download_record_invalid")
+            self._generated_downloads[asset.job_id] = asset
+            self._download_ticket = None
+            return _result({"run_id": grant.run_id, "job_id": asset.job_id,
+                            "sha256": asset.sha256, "path": str(asset.path)})
         if operation == "bind_generation_job":
             if set(args) != {"nonce", "job_id"}:
                 return _error("invalid_arguments")

@@ -1,12 +1,41 @@
 import json
 import pytest
 import logging
+import asyncio
+from pathlib import Path
 from datetime import datetime, timezone
 from scenecheck.contracts import AuditReport, report_to_json
 
 from scenecheck.asset_contracts import AssetSpec
 from scenecheck import consent
-from scenecheck.providers.meshy import MeshyProvider, spec_digest
+from scenecheck.providers.meshy import MeshyProvider, GenerationJob, spec_digest
+from scenecheck import mcp_server
+
+
+def test_mcp_download_records_verified_meshy_metadata(tmp_path, monkeypatch):
+    spec = AssetSpec("cube", "plain", (1, 1, 1), "local scene")
+    provider = MeshyProvider(request=lambda method, path, payload, key: {
+        "id": "mock-job", "status": "SUCCEEDED", "consumed_credits": 24,
+        "output": {"model_urls": {"glb": "https://assets.meshy.ai/mock.glb"}}},
+        api_key=lambda: "fixture", download=lambda url, path, limit: path.write_bytes(b"glTF" + b"\x00" * 16))
+    provider._jobs["mock-job"] = (GenerationJob("mock-job", "Meshy", spec_digest(spec), 30, "credits"), spec)
+    monkeypatch.setattr(mcp_server, "_generation_provider", provider)
+    calls = []
+    async def bridge(operation, arguments):
+        calls.append((operation, arguments))
+        if operation == "consume_asset_download":
+            return {"result": {"run_root": str(tmp_path), "directory": str(tmp_path / "assets"),
+                               "download_nonce": "ticket"}}
+        assert operation == "record_generated_download" and arguments["download_nonce"] == "ticket"
+        record = arguments["asset"]
+        assert record["job_id"] == "mock-job" and record["prompt"] == "plain cube"
+        assert record["estimated_cost"] == 30 and record["actual_cost"] == 24
+        assert Path(record["path"]).is_file()
+        return {"result": {"job_id": record["job_id"], "sha256": record["sha256"]}}
+    monkeypatch.setattr(mcp_server, "_call", bridge)
+    result = asyncio.run(mcp_server.download_generation("mock-job"))
+    assert [operation for operation, _ in calls] == ["consume_asset_download", "record_generated_download"]
+    assert result["prompt"] == "plain cube" and result["actual_cost"] == 24
 
 
 def test_meshy_lifecycle_and_redaction(tmp_path, caplog):

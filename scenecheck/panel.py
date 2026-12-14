@@ -415,7 +415,7 @@ class SCENECHECK_OT_register_asset(bpy.types.Operator):
         if not offer:
             return
         for label, value in (("Asset ID", offer["asset_id"]), ("Local file", offer["path"]),
-                             ("Claimed source", offer["provider"] + " / " + offer["source_id"]),
+                             ("Source", offer["provider"] + " / " + offer["source_id"]),
                              ("Source URL", offer["source_url"]),
                              ("Intended use", offer["spec"]["intended_use"]),
                              ("Terms", offer["usage_terms"]),
@@ -423,6 +423,12 @@ class SCENECHECK_OT_register_asset(bpy.types.Operator):
             self.layout.label(text=label + ":")
             for line in wrap(value, width=75):
                 self.layout.label(text=line)
+        if offer["provider"] == "Meshy":
+            verified = get_bridge().current_generated_download(context.scene.session_uid, offer["source_id"])
+            if verified:
+                self.layout.label(text="Verified Meshy download: " + verified.sha256[:16])
+                self.layout.label(text="Prompt: " + verified.prompt)
+                self.layout.label(text=f"Estimated / actual: {verified.estimated_cost} / {verified.actual_cost} credits")
         self.layout.label(text="Approval copies validated bytes into this run and binds their SHA-256.")
 
     def execute(self, context):
