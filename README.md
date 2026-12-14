@@ -1,16 +1,18 @@
 # SceneCheck for Blender
 
-SceneCheck runs a read-only audit of the open Blender scene, including unsaved scenes. This milestone was verified on Blender 5.3.1 for Windows.
+SceneCheck audits open Blender scenes, creates isolated preview variations and verifies approved saved copies. The initial target is Blender 5.3.1 on Windows. See the [installation and compatibility guide](docs/scenecheck-install.md), [privacy and consent guide](docs/scenecheck-privacy.md), [0.1.0 release notes](docs/scenecheck-release-notes.md) and local release test report in `.superpowers/sdd/2026-12-10-scenecheck-assets-release/task-5-report.md`.
 
 ## Install
 
 From the repository root, build the Blender extension ZIP. Adjust the Blender executable path for your installation.
 
 ```powershell
-& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --command extension build --source-dir scenecheck
+New-Item -ItemType Directory -Force dist | Out-Null
+& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --command extension build --source-dir scenecheck --output-dir dist
+python -m pip wheel . --wheel-dir dist --no-build-isolation --no-deps
 ```
 
-In Blender, open **Edit → Preferences → Get Extensions**, choose **Install from Disk** from the menu, and select `scenecheck-0.1.0.zip`.
+In Blender, open **Edit → Preferences → Get Extensions**, choose **Install from Disk** from the menu, and select `dist/scenecheck-0.1.0.zip`. Install the separately built wheel into the Python environment that runs the MCP companion. Its `scenecheck-mcp` console script connects using the port and token copied from Blender.
 
 ## Run a local audit
 
@@ -29,7 +31,7 @@ Use the `explore_scene` MCP prompt. It guides the assistant through one audit, 2
 
 For reference review, install FFmpeg and ffprobe on `PATH`. `compare_reference` samples up to three scaled reference frames after Blender grants access to that file. Scene preview frames must be reviewed and explicitly shared in the sidebar before the assistant can fetch them. The result preserves the reference duration and the scene frame range/fps separately; the assistant maps corresponding shots by visible content, not matching frame numbers. If hosted analysis is not enabled, the local audit and **Preview Camera Lenses Locally** remain usable in Blender without sending scene facts or media to the MCP companion.
 
-Preview copies remain temporary until you review an exact edit plan and choose a new `.blend` destination in Blender. Saving is a separate approval. SceneCheck checks the selected subject's camera framing at the same preview frames on the original and reviewed copies, then shows improved, regressed, and unknown frames. Visual quality and render artifact checks still need review. The original scene file is not replaced.
+Preview copies remain temporary until you review an exact edit plan and choose a new `.blend` destination in Blender. Saving is a separate approval. SceneCheck verifies the selected subject's camera framing and structural findings in a cancellable background job, showing its current phase in the sidebar. It reports improved, regressed, unknown, and unchanged findings. Visual quality and render artifacts still need review. The original scene file is not replaced.
 
 ## Blender-AI-tool
 🧠 Text-to-3D Scene Generator with Agentic AI

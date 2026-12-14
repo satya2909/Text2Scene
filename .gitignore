@@ -4,3 +4,10 @@ rag/
 ui/
 test_api_key.py
 .superpowers/
+dist/scenecheck-*.zip
+dist/scenecheck-*.whl
+build/
+scenecheck.egg-info/
+dist/clean-profile/
+**/__pycache__/
+*.pyc

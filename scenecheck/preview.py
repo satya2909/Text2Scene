@@ -389,7 +389,7 @@ def preview_variations(plans: list[EditPlan], frames: list[int], budget: Preview
     return run
 
 
-def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> dict:
+def save_approved_copy(run_id: str, grant: consent.SaveGrant, progress=None, cancelled=None) -> dict:
     run = current()
     if run is None or run.run_id != run_id or run.status != "complete" or type(grant) is not consent.SaveGrant:
         raise ValueError("No completed preview for the active run")
@@ -403,7 +403,9 @@ def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> dict:
     if destination.resolve().is_relative_to(run.root) or (run.source_path and destination.resolve() == Path(run.source_path).resolve()):
         raise ValueError("Choose a new permanent destination")
     from .verification import verify
-    verification = verify(run, item)
+    verification = verify(run, item, progress=progress, cancelled=cancelled)
+    if cancelled and cancelled():
+        raise ValueError("Saved-copy verification cancelled")
     if run.source_sha256 and digest_file(run.source_path) != run.source_sha256:
         raise ValueError("Source file changed during preview verification")
     # Stage on the destination volume. Publish atomically without replacing an existing file.
@@ -413,6 +415,8 @@ def save_approved_copy(run_id: str, grant: consent.SaveGrant) -> dict:
         shutil.copyfile(item["blend"], staged)
         if digest_file(staged) != item["blend_sha256"]:
             raise ValueError("Reviewed preview copy has changed")
+        if cancelled and cancelled():
+            raise ValueError("Saved-copy verification cancelled")
         if not consent.authorize_save(grant, run_id, item["plan_digest"], str(destination)):
             raise ValueError("Save approval expired")
         if os.name == "nt":

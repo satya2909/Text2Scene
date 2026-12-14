@@ -11,7 +11,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import audit_job, preview
+from . import audit_job, preview, save_job
 from .edit_plan import parse_edit_plan
 from . import consent, get_bridge, get_bridge_error
 from .contracts import report_to_json
@@ -44,6 +44,7 @@ def _current_report(context):
 def _clear_report(_unused=None):
     global _latest
     _latest = None
+    save_job.cancel()
     audit_job.discard()
     preview.discard()
     consent.end_run()
@@ -279,6 +280,7 @@ class SCENECHECK_OT_end_run(bpy.types.Operator):
     bl_label = "End Run"
 
     def execute(self, context):
+        save_job.cancel()
         if bridge := get_bridge():
             bridge.revoke()
         else:
@@ -352,7 +354,9 @@ class SCENECHECK_OT_cancel(bpy.types.Operator):
     bl_label = "Cancel Operation"
 
     def execute(self, context):
-        if (job := audit_job.current()) and job.status == "running":
+        if (job := save_job.current()) and job.status == "running":
+            save_job.cancel()
+        elif (job := audit_job.current()) and job.status == "running":
             audit_job.cancel(job.run_id)
         elif run := preview.current():
             preview.cancel(run.run_id)
@@ -426,14 +430,22 @@ class SCENECHECK_OT_save_copy(bpy.types.Operator):
             return {"CANCELLED"}
         try:
             grant = consent.approve_save(run.run_id, self.digest, bpy.path.abspath(self.destination), run.asset_reviews)
-            result = preview.save_approved_copy(run.run_id, grant)
+            save_job.start(run.run_id, grant)
+            bpy.app.timers.register(_redraw_save_status, first_interval=0.2)
         except (ValueError, RuntimeError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        outcome = result["verification"]
-        self.report({"INFO"}, f"Saved {result['destination']}; {len(outcome['improvements'])} improved, "
-                    f"{len(outcome['regressions'])} regressed, {len(outcome['unknowns'])} unknown frames")
+        self.report({"INFO"}, "Verification started; check SceneCheck progress in the sidebar")
         return {"FINISHED"}
+
+
+def _redraw_save_status():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+    job = save_job.current()
+    return 0.2 if job and job.status == "running" else None
 
 
 class SCENECHECK_OT_share_preview(bpy.types.Operator):
@@ -465,6 +477,15 @@ class SCENECHECK_OT_share_preview(bpy.types.Operator):
 
 def _draw_jobs(layout):
     global _icon_run
+    save = save_job.current()
+    if save and save.status == "running":
+        layout.label(text=f"Save: {save.phase}")
+        layout.operator(SCENECHECK_OT_cancel.bl_idname, text="Cancel Save Verification")
+        return
+    if save and save.status in {"failed", "cancelled"}:
+        layout.label(text=f"Save {save.status}: {save.error}")
+    if save and save.status == "complete":
+        layout.label(text="Saved copy checked")
     job = audit_job.current()
     if job and job.status == "running":
         layout.label(text=f"Audit: {audit_job.progress(job)['phase']}")

@@ -1,0 +1,30 @@
+# Task 5 report — local SceneCheck 0.1.0 candidate
+
+Base: `d445b8431cdcf66b252e54d1d95c2b90876d35f4`. Date: 2026-12-14. Initial target: Windows, Blender 5.3.1, Python 3.11. No public release or remote push.
+
+## Artifacts
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `dist/scenecheck-0.1.0.zip` | 71,864 | `B37484571C0EE32268608B27FFB09613E0881D1B9327C62F418DF9025B7F172B` |
+| `dist/scenecheck-0.1.0-py3-none-any.whl` | 75,425 | `1E445FFBBDED342D8A438EB0B9547FF17C3720F75C862F088A753A0644D1442E` |
+
+Both artifacts are local and ignored by Git. The ZIP has the Blender manifest and add-on entry point; neither ZIP nor wheel has Busyfox media, scene/renders, cache, logs, keys or bytecode. The wheel has `scenecheck-mcp` console entry and declares MCP/AnyIO runtime dependencies. Blender's extension build includes the `mcp_server.py` source file despite `paths_exclude`; the Blender entry point does not import it or any MCP/provider SDK. This is a packaging limitation, not a runtime dependency.
+
+## Commands and results
+
+1. `python -m pytest tests/integration/test_package_contents.py -q` before building: **2 failed**, expected missing ZIP and wheel.
+2. `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' --command extension build --source-dir scenecheck --output-dir dist`: first attempt failed because `dist` did not exist. After `New-Item -ItemType Directory -Force dist`, succeeded. Final rebuild after code changes succeeded.
+3. `python -m pip wheel . --wheel-dir dist --no-deps`: failed because build isolation tried to reach PyPI for setuptools and network DNS was unavailable. `python -m pip wheel . --wheel-dir dist --no-deps --no-build-isolation`: succeeded using installed build tools. The wheel itself was installed offline with `python -m pip install --no-deps --no-index --target dist\clean-profile\companion dist\scenecheck-0.1.0-py3-none-any.whl`; imported `scenecheck.mcp_server` and read server name `SceneCheck`. Existing host environment imported `mcp` and `anyio` successfully. A fresh environment's dependency resolution was not tested offline.
+4. `python -m pytest tests/unit tests/integration -q`: **135 passed in 69.19 s**, final host run. `python -m pytest tests/integration/test_package_contents.py -q` after final build: **2 passed in 0.15 s**. A `pyreadline3` interpreter-shutdown warning appeared after pytest with exit 0.
+5. Sequential Blender commands used `& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 --python tests\blender\<script>`, in this order: `test_inventory.py`, `test_visibility.py`, `test_audit.py`, `test_edit_actions.py`, `test_asset_import.py`, `test_asset_preview.py`, `test_preview_copy.py`, `test_save_verification.py`, `test_panel.py`, `test_release_corpus.py`. **All 10 exited 0**. The synthetic corpus reported detection 9/9, framing 9/9, repair improvement 2/2, preservation 12/12, false alarms 0/2, and all seven release gates **unverified**. Blender logged thumbnail-cache write errors during corpus execution without failing its assertions. Following the final cancellation guard, `test_save_verification.py` passed again in **31.75 s** and `test_panel.py` in **24.27 s** (measured with PowerShell `Measure-Command`). The aggregate Blender-suite wall time was not captured.
+6. With `BLENDER_USER_CONFIG` and `BLENDER_USER_SCRIPTS` set to `dist\clean-profile\final-*`, ran `blender --command extension repo-add scenecheck_final --directory <isolated directory> --clear-all`, then `blender --command extension install-file -r scenecheck_final -e dist\scenecheck-0.1.0.zip`: **installed**. In that profile, background Blender enabled `bl_ext.scenecheck_final.scenecheck`, found `bpy.types.SCENECHECK_PT_audit.bl_category == 'SceneCheck'`, `bpy.ops.scenecheck.audit.poll() == True`, and `bpy.ops.scenecheck.audit()` returned `{'FINISHED'}` on a synthetic default scene. Blender logged a write-denied shared extension compatibility-cache warning; the isolated install and operator succeeded. A visible mouse-driven UI walkthrough was not performed.
+7. `codex.ps1 --version`: **0.174.0**. `codex.ps1 mcp list -c 'mcp_servers.scenecheck.command="scenecheck-mcp"'` listed SceneCheck as enabled (status `Unsupported` without a live server), showing config parsing only. `claude.exe --version`: **2.1.223**. In ignored `dist\clean-profile`, `claude.exe mcp add scenecheck scenecheck-mcp -s project -e SCENECHECK_PORT=1 -e SCENECHECK_TOKEN=synthetic` and `claude.exe mcp get scenecheck` succeeded but reported **Pending approval**. These used synthetic endpoint values; no user account settings changed. Neither CLI performed an end-to-end MCP tool call. Claude approval was not bypassed, and a Codex model invocation could incur account usage, so both assistant workflow gates remain unverified.
+
+## Product behavior and qualification
+
+Approved save verification now runs on a background thread. The sidebar shows original/variation phase, redraws during work, and offers cancellation; each child Blender worker is polled and killed on cancel or its 100 s deadline. Cancellation is checked again before publishing the copy. A focused unit test exercised progress and cancellation. Verification output carries `structural_unchanged` alongside resolved/new structural findings.
+
+Local audit and previews are deterministic and need no API key. A connected assistant supplies artistic reasoning. Optional Meshy generation requires credentials and exact credit approval; estimated credit cost is model/config dependent. Provider operations made here: **0**. Actual provider charge observed: **0**. No Busyfox files were bundled; this task's tests used synthetic scene/data. Local Busyfox acceptance is documented in Task 4's report and is not a public release gate.
+
+Qualification remains incomplete: the corpus is smoke evidence, all seven quantitative/human gates are unverified, visible UI click-through is unverified, Codex/Claude end-to-end tool use is unverified, and other Blender/Python/OS combinations are unverified. The local candidate should not be presented as release-ready.

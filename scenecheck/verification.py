@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 _RANK = {"outside": 0, "partial": 1, "inside": 2}
 
@@ -35,11 +36,15 @@ def compare_structural_findings(before, after):
             "structural_unchanged": sorted(before & after)}
 
 
-def verify(run, item):
+def verify(run, item, progress=None, cancelled=None):
     from .contracts import report_from_json
     from .preview import digest_file
     reports = []
     for index, variation in enumerate((run.variations[0], item)):
+        if cancelled and cancelled():
+            raise ValueError("Saved-copy verification cancelled")
+        if progress:
+            progress(f"Checking {'original' if index == 0 else 'variation'} ({index + 1}/2)")
         blend = Path(variation["blend"])
         if digest_file(blend) != variation["blend_sha256"]:
             raise ValueError("Reviewed preview copy has changed")
@@ -48,17 +53,28 @@ def verify(run, item):
         request.write_text(json.dumps({"blend": str(blend), "scene": run.scene_name,
                                        "frames": run.frames, "subjects": run.subjects,
                                        "output": str(output)}), encoding="utf-8")
+        child = subprocess.Popen([run.binary, "-b", "--factory-startup", "--disable-autoexec",
+                                  "-t", "2", "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
+                                  "--", str(request)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 100
         try:
-            child = subprocess.run([run.binary, "-b", "--factory-startup", "--disable-autoexec",
-                                    "-t", "2", "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
-                                    "--", str(request)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=100, check=False)
-        except subprocess.TimeoutExpired as error:
-            raise ValueError("Saved-copy verification timed out") from error
+            while child.poll() is None:
+                if cancelled and cancelled():
+                    raise ValueError("Saved-copy verification cancelled")
+                if time.monotonic() >= deadline:
+                    raise ValueError("Saved-copy verification timed out")
+                time.sleep(0.1)
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait()
         if child.returncode or not output.is_file() or output.stat().st_size > 12 * 1024 * 1024:
             raise ValueError("Saved-copy verification failed")
         reports.append(report_from_json(output.read_text(encoding="utf-8")))
     before, after = map(_framing, reports)
+    if cancelled and cancelled():
+        raise ValueError("Saved-copy verification cancelled")
     outcome = compare_frame_checks(before, after)
     structural = [set(f.id for f in report.findings if f.id.startswith("scene.") and f.severity in {"error", "warning"})
                   for report in reports]
